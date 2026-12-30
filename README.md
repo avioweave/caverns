@@ -1,7 +1,5 @@
 # AvioWeave Caverns
 
-> **Working codename — not yet confirmed by Lewis.**
-
 A procedural cave/cavern generation library for three.js — show-cave passages
 and chambers, formation types, cave lighting with visible switches, two
 walkway finish tiers, and a gift-shop/entryway structure that precedes the
