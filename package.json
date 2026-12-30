@@ -1,0 +1,26 @@
+{
+  "name": "@avioweave/caverns",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Procedural show-cave generation for three.js: passages, chambers, stalactite/stalagmite/column formations, walkway finish tiers, cave lighting with switches, touch-polished wear, and a Luray-style tuned-stalactite easter egg. Part of the AvioWeave family.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["src/", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  },
+  "devDependencies": {
+    "three": "^0.170.0"
+  },
+  "keywords": ["avioweave", "three", "threejs", "procedural", "cave", "cavern", "karst"],
+  "author": "Lewis Moten",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/avioweave/caverns.git" }
+}

@@ -150,7 +150,44 @@ both repos need to agree on.
 
 ## Status
 
-Vision/scaffold only. No generation code yet.
+Built, tested, demo live: [avioweave.github.io/caverns](https://avioweave.github.io/caverns/).
+
+- `src/` — a real `@avioweave/caverns` three.js library: `rng.js` (seeded PRNG,
+  `seedFromLocation`), `formations.js` (stalactite/stalagmite/column ring-stack
+  geometry + natural vs. touch-polished materials), `passage.js` (tunnel/chamber
+  shell following a centerline curve), `walkway.js` (crude pickaxe-marked tier vs.
+  finished concrete+railing tier), `lighting.js` (colored spot fixtures + wired
+  switch props), `water.js` (still pond + pressurized under-floor seep, no
+  eruption cycle), `entryway.js` (gift-shop building with a descent shaft),
+  `organ.js` (Luray-style tuned-stalactite easter egg), and `cavern.js`
+  (`generateCavern(seed, opts)` assembling all of the above into one scene).
+- `test/` — 36 passing `node --test` unit tests (determinism, geometry shape
+  assertions, material/behavior differences between tiers and formation
+  variants, switch/fixture wiring, bounded water-seep animation, organ strike
+  lifecycle).
+- `docs/` — a live three.js demo (seed input, orbit/walk camera, switch
+  buttons, clickable organ keys with an oscillator tone) mirroring `src/` per
+  the AvioWeave docs/ Pages pattern.
+
+### Judgment calls made while building
+- **Sinkholes are intentionally absent from the demo/library.** The README's
+  own "Sinkholes: placement decision" section above already scoped them out
+  to `avioweave/terrain`; this build respects that and does not add sinkhole
+  geometry here.
+- **Layout decision** (not specified verbatim by Lewis): the entryway's
+  descent shaft drops into a rough, crude-walkway chamber first (original-
+  exploration feel), which then opens into a larger finished chamber with the
+  concrete/railing walkway, the touch-polished formation, and the organ —
+  mirroring how Skyline/Luray each open a rough original find into a
+  developed tourist route.
+- **Stalacpipe organ scope cut, as flagged as acceptable in the task brief**:
+  it's a visual pulse (mallet swing + stalactite emissive flash) plus a short
+  Web Audio oscillator tone per key, not real mallet/rock audio synthesis and
+  not a playable console UI — exactly the "nice-to-have, proportionate" scope
+  requested.
+- One stalagmite is guaranteed touch-polished (darker, glossier material) near
+  the finished walkway, matching "a stalagmight that the tour guides let
+  everyone touch."
 
 ## License
 

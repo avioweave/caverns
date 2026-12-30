@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AvioWeave Caverns demo</title>
+<meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactite/stalagmite/column formations, walkway finish tiers, cave lighting with switches, touch-polished wear, and a Luray-style tuned-stalactite easter egg.">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }</script>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #15181c; color: #e7e9ec; display: flex; height: 100vh; }
+  aside { width: 320px; padding: 14px; box-sizing: border-box; overflow: auto; background: #1b1f24; border-right: 1px solid #2b3036; }
+  main { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.lede { color: #9aa3ad; margin-top: 0; }
+  fieldset { border: 1px solid #2b3036; border-radius: 6px; margin-bottom: 10px; }
+  legend { padding: 0 6px; color: #9aa3ad; }
+  label { display: block; margin: 6px 0; }
+  select, input[type=text] { width: 100%; padding: 6px; background: #22272d; color: #e7e9ec; border: 1px solid #343a42; border-radius: 4px; box-sizing: border-box; }
+  button { cursor: pointer; margin-top: 4px; width: 100%; padding: 6px; background: #22272d; color: #e7e9ec; border: 1px solid #343a42; border-radius: 4px; }
+  button:hover { background: #2a3038; }
+  .switchRow { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .switchRow button { width: auto; flex: 1; }
+  .organKeys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .organKeys button { padding: 10px 4px; font-size: 11px; }
+  #stats { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; max-width: 420px; white-space: pre-wrap; }
+  code { color: #ffd37a; }
+  .legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+</style>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg">
+    <link rel="icon" type="image/x-icon" href="./favicon.ico">
+</head>
+<body>
+<aside>
+  <h1>AvioWeave Caverns <small>demo</small></h1>
+  <p class="lede">A procedurally generated show cave: gift-shop entryway → descent → rough
+    original-exploration chamber → finished tourist chamber, grounded in Skyline Caverns
+    (Front Royal, VA) and Luray Caverns' Great Stalacpipe Organ.</p>
+
+  <fieldset>
+    <legend>Cave</legend>
+    <label>Seed <input type="text" id="seedInput" value="skyline-1"></label>
+    <button id="regen">Generate</button>
+    <button id="newSeed">Random seed</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Camera</legend>
+    <label><input type="radio" name="cam" value="orbit" checked> Orbit (outside view)</label>
+    <label><input type="radio" name="cam" value="walk"> Walk the tour route</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Light switches</legend>
+    <div id="switches">—</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Great Stalacpipe Organ (easter egg)</legend>
+    <p class="lede" style="margin:0 0 6px;">Click a tuned stalactite's key to strike it — a
+      visual pulse + a short oscillator tone, same mechanism Luray's real organ uses
+      (solenoid mallet strikes a sanded, tuned stalactite), no real mallet/cave audio
+      synthesis attempted.</p>
+    <div class="organKeys" id="organKeys">—</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Legend</legend>
+    <div><span class="legend-swatch" style="background:#9a8f80"></span>natural formation</div>
+    <div><span class="legend-swatch" style="background:#6b5748"></span>touch-polished (tour-guide spot)</div>
+    <div><span class="legend-swatch" style="background:#cac2b2"></span>tuned organ stalactite</div>
+    <div><span class="legend-swatch" style="background:#8c8c8c"></span>finished concrete walkway</div>
+    <div><span class="legend-swatch" style="background:#4d463d"></span>crude pickaxe-marked walkway</div>
+  </fieldset>
+
+  <output id="stats">Generating…</output>
+  <p class="lede">Sinkholes (small/large) are explicitly out of scope here — the README
+    places them in <a href="https://github.com/avioweave/terrain">avioweave/terrain</a> as
+    a surface karst landform, with this repo as the optional downward handoff.</p>
+</aside>
+<main>
+  <canvas id="scene"></canvas>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/OrbitControls.js';
+import { generateCavern } from './src/index.js';
+
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.shadowMap.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d10);
+scene.add(new THREE.AmbientLight(0x404048, 0.55));
+const sun = new THREE.DirectionalLight(0xffffff, 0.3);
+sun.position.set(10, 20, -10);
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
+camera.position.set(14, 10, -6);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(6, -4, 18);
+
+let cavern = null;
+let audioCtx = null;
+
+function resize() {
+  const w = canvas.clientWidth || window.innerWidth - 320, h = canvas.clientHeight || window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+function buildSwitchUI() {
+  const el = document.getElementById('switches');
+  el.innerHTML = '';
+  cavern.switches.forEach((sw, i) => {
+    const row = document.createElement('div');
+    row.className = 'switchRow';
+    const label = document.createElement('span');
+    label.textContent = `Switch ${i + 1}`;
+    label.style.width = '70px';
+    const btn = document.createElement('button');
+    const render = () => { btn.textContent = sw.isOn ? 'ON' : 'OFF'; };
+    render();
+    btn.addEventListener('click', () => { sw.toggle(); render(); });
+    row.appendChild(label);
+    row.appendChild(btn);
+    el.appendChild(row);
+  });
+}
+
+function playTone(freq) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.value = freq;
+    osc.type = 'sine';
+    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.6);
+  } catch (e) { /* audio is optional */ }
+}
+
+function buildOrganUI() {
+  const el = document.getElementById('organKeys');
+  el.innerHTML = '';
+  cavern.organ.notes.forEach((note, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = `${Math.round(note.frequency)} Hz`;
+    btn.addEventListener('click', () => {
+      cavern.organ.strike(i);
+      playTone(note.frequency);
+    });
+    el.appendChild(btn);
+  });
+}
+
+function stats() {
+  const c = cavern;
+  return [
+    `formations: ${c.formations.length} (stalactites/stalagmites/columns)`,
+    `touch-polished: ${c.formations.filter(f => f.userData.touchPolished).length}`,
+    `light fixtures: ${c.lights.length}  switches: ${c.switches.length}`,
+    `water: ${c.waterFeatures.map(w => w.userData.waterType).join(', ')}`,
+    `organ notes: ${c.organ.notes.length} (tuned stalactites)`,
+    `walkway: rough (crude, pickaxe) + finished (concrete, railed)`,
+  ].join('\n');
+}
+
+function build(seed) {
+  if (cavern) scene.remove(cavern.group);
+  cavern = generateCavern(seed, { length: 46, formationCount: 26 });
+  scene.add(cavern.group);
+  document.getElementById('stats').textContent = stats();
+  buildSwitchUI();
+  buildOrganUI();
+}
+
+document.getElementById('regen').addEventListener('click', () => build(document.getElementById('seedInput').value || 'default'));
+document.getElementById('newSeed').addEventListener('click', () => {
+  const s = 'seed-' + Math.floor(Math.random() * 1e6);
+  document.getElementById('seedInput').value = s;
+  build(s);
+});
+
+let walkMode = false;
+document.querySelectorAll('input[name=cam]').forEach((r) => {
+  r.addEventListener('change', (e) => {
+    walkMode = e.target.value === 'walk';
+    if (!walkMode) controls.enabled = true;
+  });
+});
+
+build(document.getElementById('seedInput').value);
+resize();
+
+// debug handles for manual camera positioning during QA — harmless in production
+window.__camera = camera;
+window.__controls = controls;
+window.__scene = scene;
+
+const clock = new THREE.Clock();
+let walkT = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  if (cavern) cavern.update(dt);
+
+  if (walkMode && cavern && cavern.group.userData.curve) {
+    walkT = (walkT + dt * 0.02) % 1;
+    const curve = cavern.group.userData.curve;
+    const p = curve.getPointAt(walkT);
+    const look = curve.getPointAt(Math.min(1, walkT + 0.01));
+    camera.position.set(p.x, p.y + 1.5, p.z);
+    camera.lookAt(look.x, look.y + 1.5, look.z);
+    controls.enabled = false;
+  } else {
+    controls.update();
+  }
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
