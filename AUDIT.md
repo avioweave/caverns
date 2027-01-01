@@ -37,3 +37,14 @@ Headless checks measured signal level and pitch, with no listening test on
 physical speakers. The demo has no acoustic model, water reflections,
 interactive shop interior or navigable shaft. The generated layout changes
 for seeds from the earlier implementation.
+
+## Re-audit (2027-01-01, org-wide signs/caverns/railroad/parks cross-audit)
+
+Re-verified the above is still accurate rather than re-doing the work: fresh clone, `npm install`,
+`npm test` (45/45 passing), live Pages demo loaded in a real browser (zero console errors), and
+reran the repo's own `test/browser.mjs` against a served `docs/` — confirmed again: 261.09 Hz peak
+at 0.106 amplitude, `AudioContext` state `running`, for the first organ key. The organ easter egg
+genuinely plays audio through the real audio destination, not just a scheduled-but-silent
+oscillator. No new bugs found; no code changes made in this pass. Signs-catalog cross-check: this
+repo has no reference to `@avioweave/signs` anywhere, which is correct for its scope (no roadside
+signage inside a cave) — not a gap.
