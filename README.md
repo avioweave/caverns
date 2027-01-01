@@ -60,7 +60,7 @@ These two names are the real-world reference points, not features this repo
 claims to recreate exactly — the generator builds *believable, cave-generic*
 versions of them, grounded in how they actually work.
 
-## Vision
+## Design background
 
 ### Gift shop / entryway
 Every show cave Lewis has visited has a built structure at the surface
@@ -79,7 +79,8 @@ as a sanity check for scale, not a literal recreation.
 ### Formation types
 Stalactites, stalagmites (Lewis's "stalagtights"/"stalagmights" kept as the
 affectionate spelling in commit history, not the API name), and columns
-where the two meet. One formation needs its own variant:
+where the two meet. Broad, ridged flowstone spreads down a wall and folded
+draperies hang from the ceiling. The tour also includes a material variant.
 
 - **Touch-polished formation**: "you'll see a stalagmight that the tour
   guides let everyone touch, but it becomes very shiny and discolored." This
@@ -91,7 +92,7 @@ where the two meet. One formation needs its own variant:
 Lewis is explicit that caves have "special lighting, sometimes colored,"
 "spotlights, and different lighting effects," plus "the lights and light
 switches" as a visible, placed object — i.e. a lighting *system* with
-fixtures and switches a player can see and (eventually) interact with, not
+fixtures and switches a player can see and operate through the sidebar, not
 a scene-wide ambient/fog setting. Scope: colored point/spot lights at
 formation highlights, switch props at logical points along the walkway.
 
@@ -148,46 +149,52 @@ Tracking: filed as an issue in `avioweave/terrain`
 cross-linked from an issue here describing the connection-point contract
 both repos need to agree on.
 
-## Status
+## Using the demo
 
-Built, tested, demo live: [avioweave.github.io/caverns](https://avioweave.github.io/caverns/).
+[Open the live demo](https://avioweave.github.io/caverns/). The default seed
+is `skyline-1`. Enter a seed and choose **Generate** to reproduce a layout,
+or choose **Random seed**. The demo requests 26 natural formations along a
+46 m route. The sidebar lists counts by type, excluding the eight organ notes.
 
-- `src/` — a real `@avioweave/caverns` three.js library: `rng.js` (seeded PRNG,
-  `seedFromLocation`), `formations.js` (stalactite/stalagmite/column ring-stack
-  geometry + natural vs. touch-polished materials), `passage.js` (tunnel/chamber
-  shell following a centerline curve), `walkway.js` (crude pickaxe-marked tier vs.
-  finished concrete+railing tier), `lighting.js` (colored spot fixtures + wired
-  switch props), `water.js` (still pond + pressurized under-floor seep, no
-  eruption cycle), `entryway.js` (gift-shop building with a descent shaft),
-  `organ.js` (Luray-style tuned-stalactite easter egg), and `cavern.js`
-  (`generateCavern(seed, opts)` assembling all of the above into one scene).
-- `test/` — 36 passing `node --test` unit tests (determinism, geometry shape
-  assertions, material/behavior differences between tiers and formation
-  variants, switch/fixture wiring, bounded water-seep animation, organ strike
-  lifecycle).
-- `docs/` — a live three.js demo (seed input, orbit/walk camera, switch
-  buttons, clickable organ keys with an oscillator tone) mirroring `src/` per
-  the AvioWeave docs/ Pages pattern.
+- **Walk the tour route** starts just beyond the shaft and loops automatically.
+  The rough rock path has chisel marks. The second half has a concrete deck
+  and two railings. The pond and the gently pulsing seep sit beside
+  the path.
+- **Orbit** resets to an exterior view. Drag to rotate and scroll to zoom.
+  The shell hides the interior from outside.
+- **Rough** and **Finished** toggle the colored spotlights in their respective
+  chambers. The base lighting stays on. The switch props move in response
+  to the sidebar buttons.
+- **Organ close-up** frames the tuned stalactites. Clicking any frequency
+  button also selects this view, moves one mallet and flashes its note.
+  Web Audio plays a short synthesized tone with a fading overtone. Choose
+  **Walk** to resume the tour.
 
-### Judgment calls made while building
-- **Sinkholes are intentionally absent from the demo/library.** The README's
-  own "Sinkholes: placement decision" section above already scoped them out
-  to `avioweave/terrain`; this build respects that and does not add sinkhole
-  geometry here.
-- **Layout decision** (not specified verbatim by Lewis): the entryway's
-  descent shaft drops into a rough, crude-walkway chamber first (original-
-  exploration feel), which then opens into a larger finished chamber with the
-  concrete/railing walkway, the touch-polished formation, and the organ —
-  mirroring how Skyline/Luray each open a rough original find into a
-  developed tourist route.
-- **Stalacpipe organ scope cut, as flagged as acceptable in the task brief**:
-  it's a visual pulse (mallet swing + stalactite emissive flash) plus a short
-  Web Audio oscillator tone per key, not real mallet/rock audio synthesis and
-  not a playable console UI — exactly the "nice-to-have, proportionate" scope
-  requested.
-- One stalagmite is guaranteed touch-polished (darker, glossier material) near
-  the finished walkway, matching "a stalagmight that the tour guides let
-  everyone touch."
+The building and shaft mark the entrance. The demo has no playable descent,
+store interior tour, or free-walking controls.
+
+## Library and tests
+
+`generateCavern(seed, options)` returns a Three.js group, the individual
+features and an `update(deltaSeconds)` function for the seep and organ.
+`deckPointAt(t)` gives the path centerline for a camera, with `t` from 0 to 1.
+The library defaults to 22 formations. A positive count reserves one
+touch-polished stalagmite by the finished railing. Counts of five or more
+include all five natural formation types. See [src/index.js](src/index.js)
+for the individual builders.
+
+Use Node.js 20 or newer. Run `npm ci` and `npm test`. For browser checks,
+serve the demo in one terminal with
+`python3 -m http.server 8137 --bind 127.0.0.1 --directory docs`.
+In another terminal, run `npx playwright-core install chromium` and
+`npm run test:browser`. Set `CHROMIUM_PATH` to reuse an installed Chromium
+executable. To test Pages, run
+`npm run test:browser -- https://avioweave.github.io/caverns/`.
+
+The demo imports its own copy of the library from `docs/src/`. After making
+library changes, run `cp src/*.js docs/src/` before testing. The unit suite
+checks the copies for drift. See [AUDIT.md](AUDIT.md) for findings and
+limits of the simulation.
 
 ## License
 

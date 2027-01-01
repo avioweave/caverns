@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32, hashSeed, mixSeed, randRange, randPick } from './rng.js';
 import { makePassage, defaultPassageRadiusFn } from './passage.js';
-import { makeStalactite, makeStalagmite, makeColumn } from './formations.js';
+import { makeStalactite, makeStalagmite, makeColumn, makeFlowstone, makeDrapery } from './formations.js';
 import { makeConcreteWalkway, makeRoughWalkway } from './walkway.js';
 import { makeCaveLight, wireSwitchToFixtures } from './lighting.js';
 import { makeStillPond, makePressurizedSeep } from './water.js';
@@ -26,7 +26,8 @@ import { makeStalacpipeOrgan } from './organ.js';
  * @param {number|string} seed
  * @param {object} [opts]
  * @param {number} [opts.length=46] total passage length, metres
- * @returns {{group: THREE.Group, switches: object[], lights: object[], organ: object,
+ * @param {number} [opts.formationCount=22] number of natural formations
+ * @returns {{deckPointAt: (t:number)=>THREE.Vector3, group: THREE.Group, switches: object[], lights: object[], organ: object,
  *   formations: THREE.Mesh[], walkway: {rough: THREE.Group, finished: THREE.Group},
  *   waterFeatures: THREE.Object3D[], entryway: THREE.Group, update: (dt:number)=>void}}
  */
@@ -53,127 +54,177 @@ export function generateCavern(seed, opts = {}) {
   }
 
   const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
-  const passage = makePassage(passageRand, pathPoints, { radiusFn: defaultPassageRadiusFn });
+  const floorDepth = 1.85;
+  const passage = makePassage(passageRand, pathPoints, { floorDepth, radialSegments: 32 });
   passage.userData.radiusFn = defaultPassageRadiusFn;
   group.add(passage);
   const curve = passage.userData.curve;
-
+  const forward = new THREE.Vector3(0.25, 0, 1).normalize();
+  const across = new THREE.Vector3(forward.z, 0, -forward.x);
+  const heading = Math.atan2(forward.x, forward.z);
   const floorPointAt = (t, lateral = 0) => {
-    const center = curve.getPointAt(Math.min(1, Math.max(0, t)));
-    const r = defaultPassageRadiusFn(t);
-    return new THREE.Vector3(center.x + lateral, center.y - r * 0.62, center.z);
+    const point = curve.getPointAt(t).addScaledVector(across, lateral);
+    point.y -= floorDepth;
+    return point;
   };
-  const ceilingPointAt = (t, lateral = 0) => {
-    const center = curve.getPointAt(Math.min(1, Math.max(0, t)));
-    const r = defaultPassageRadiusFn(t);
-    return new THREE.Vector3(center.x + lateral, center.y + r * 0.72, center.z);
-  };
+  // Sample the actual noisy roof, including the slopes into each chamber.
+  const ray = new THREE.Raycaster();
+  const up = new THREE.Vector3(0, 1, 0);
+  function ceilingAt(base) {
+    ray.set(base.clone().addScaledVector(up, 1), up);
+    return ray.intersectObject(passage, false)[0].point;
+  }
 
-  // --- walkway: rough tier through the first half, finished tier through the second ---
   const walkwayRand = mulberry32(mixSeed(baseSeed, 'walkway'));
-  const roughPts = [];
-  const finishedPts = [];
-  const walkwaySamples = 24;
-  for (let i = 0; i <= walkwaySamples; i++) {
-    const t = (i / walkwaySamples) * 0.52;
-    roughPts.push(floorPointAt(t));
+  function deckPointAt(t) {
+    const p = floorPointAt(t);
+    p.y += 0.11;
+    return p;
   }
-  for (let i = 0; i <= walkwaySamples; i++) {
-    const t = 0.5 + (i / walkwaySamples) * 0.5;
-    finishedPts.push(floorPointAt(t));
-  }
-  const roughWalkway = makeRoughWalkway(walkwayRand, roughPts, { width: 1.5 });
-  const finishedWalkway = makeConcreteWalkway(walkwayRand, finishedPts, { width: 1.8 });
-  group.add(roughWalkway);
-  group.add(finishedWalkway);
+  const roughPts = Array.from({ length: 49 }, (_, i) => deckPointAt(i / 96));
+  const finishedPts = Array.from({ length: 25 }, (_, i) => deckPointAt(0.5 + i / 48));
+  const finishedWidth = 1.8;
+  const roughWalkway = makeRoughWalkway(walkwayRand, roughPts, { width: 1.5, joinConcreteWidth: finishedWidth });
+  const finishedWalkway = makeConcreteWalkway(walkwayRand, finishedPts, { width: finishedWidth });
+  group.add(roughWalkway, finishedWalkway);
 
-  // --- formations: stalactites, stalagmites, columns scattered along the passage ---
-  const formationRand = mulberry32(mixSeed(baseSeed, 'formations'));
+  // Reserve the first five slots so even small layouts have a real polished
+  // stalagmite and a representative mix. Keep the path and water clear.
+  const rand = mulberry32(mixSeed(baseSeed, 'formations'));
   const formations = [];
   const formationCount = opts.formationCount ?? 22;
-  let touchPolishedAssigned = false;
+  const kinds = ['stalagmite', 'flowstone', 'column', 'drapery', 'stalactite'];
   for (let i = 0; i < formationCount; i++) {
-    const t = randRange(formationRand, 0.06, 0.96);
-    const lateral = randRange(formationRand, -defaultPassageRadiusFn(t) * 0.55, defaultPassageRadiusFn(t) * 0.55);
-    const kind = randPick(formationRand, ['stalactite', 'stalactite', 'stalagmite', 'stalagmite', 'column']);
-
-    // the one touch-polished formation: a stalagmite right beside the finished walkway,
-    // where tour guides would realistically let visitors reach it
-    const isTouchCandidate = !touchPolishedAssigned && kind === 'stalagmite' && t > 0.6 && t < 0.85;
-    const touchPolished = isTouchCandidate && formationRand() < 0.6;
-    if (touchPolished) touchPolishedAssigned = true;
+    const kind = kinds[i] ?? randPick(rand, ['stalactite', 'stalagmite', 'column', 'stalactite', 'stalagmite']);
+    const touchPolished = i === 0;
+    let t = randRange(rand, 0.06, 0.95);
+    let side = rand() < 0.5 ? -1 : 1;
+    if (touchPolished) t = randRange(rand, 0.61, 0.66);
+    if (kind === 'flowstone') t = randRange(rand, 0.26, 0.30);
+    if (kind === 'drapery') t = randRange(rand, 0.55, 0.59);
+    if (kind === 'column' && i === 2) t = randRange(rand, 0.35, 0.39);
+    if (Math.abs(t - 0.28) < 0.08) side = 1;
+    if (Math.abs(t - 0.74) < 0.07) side = -1;
+    const radius = defaultPassageRadiusFn(t);
+    const lateral = touchPolished ? 1.32 : side * randRange(rand, 1.4, Math.max(1.45, radius * 0.64));
+    const base = floorPointAt(t, lateral);
+    base.y -= 0.06;
 
     let mesh;
-    if (kind === 'stalactite') {
-      const top = ceilingPointAt(t, lateral);
-      mesh = makeStalactite(formationRand, { height: randRange(formationRand, 0.5, 1.6), touchPolished });
+    if (kind === 'flowstone') {
+      // Local +X runs down the passage, +Z faces inward from the right wall.
+      const origin = floorPointAt(t, radius);
+      origin.y -= 0.24;
+      mesh = makeFlowstone(rand, {
+        width: Math.min(3.6, length * 0.1), height: 2.5, depth: 1.35,
+        wallZ: (x, y) => {
+          const r = defaultPassageRadiusFn(t + x / curve.getLength());
+          return radius - Math.sqrt(Math.max(0, r * r - (y - floorDepth - 0.24) ** 2));
+        },
+      });
+      mesh.rotation.y = heading - Math.PI / 2;
+      mesh.position.copy(origin);
+    } else if (kind === 'drapery') {
+      const origin = floorPointAt(t, side * 1.4);
+      mesh = makeDrapery(rand, {
+        width: 2.2, height: randRange(rand, 1.8, 2.5),
+        ceilingY: (x, z) => ceilingAt(origin.clone().addScaledVector(across, x).addScaledVector(forward, z)).y - origin.y,
+      });
+      mesh.rotation.y = heading;
+      mesh.position.copy(origin);
+    } else if (kind === 'stalactite') {
+      const top = ceilingAt(base);
+      mesh = makeStalactite(rand, {
+        height: randRange(rand, 0.8, 2.3), baseRadius: randRange(rand, 0.13, 0.32),
+      });
       mesh.position.copy(top);
+      mesh.position.y += 0.12;
     } else if (kind === 'stalagmite') {
-      const base = floorPointAt(t, lateral);
-      mesh = makeStalagmite(formationRand, { height: randRange(formationRand, 0.4, 1.3), touchPolished });
+      mesh = makeStalagmite(rand, {
+        height: touchPolished ? 1.42 : randRange(rand, 0.6, 1.8),
+        baseRadius: randRange(rand, 0.22, 0.34), tipRadius: randRange(rand, 0.04, 0.09), touchPolished,
+      });
       mesh.position.copy(base);
     } else {
-      const base = floorPointAt(t, lateral);
-      const top = ceilingPointAt(t, lateral);
-      mesh = makeColumn(formationRand, { height: top.y - base.y, touchPolished });
+      mesh = makeColumn(rand, {
+        height: ceilingAt(base).y - base.y + 0.18, waistRadius: randRange(rand, 0.1, 0.2),
+        waistAt: randRange(rand, 0.35, 0.65), bottomRadius: 0.38, topRadius: 0.34,
+      });
       mesh.position.copy(base);
     }
     mesh.userData.t = t;
     group.add(mesh);
     formations.push(mesh);
   }
-  if (!touchPolishedAssigned && formations.length) {
-    // guarantee at least one touch-polished formation exists even if the random pass
-    // above never produced a qualifying stalagmite
-    const stalagmites = formations.filter((m) => m.userData.formationType === 'stalagmite');
-    const pick = stalagmites[0] ?? formations[0];
-    pick.userData.touchPolished = true;
+
+  const waterRand = mulberry32(mixSeed(baseSeed, 'water'));
+  const pond = makeStillPond(randRange(waterRand, 1.05, 1.3));
+  const seep = makePressurizedSeep();
+  const waterFeatures = [pond, seep];
+  // Level water on low rock shelves. The bases extend into the sloping floor.
+  for (const [feature, t, lateral, radius] of [
+    [pond, 0.28, -2.5, pond.geometry.parameters.radius],
+    [seep, 0.74, 2, 0.72],
+  ]) {
+    const pos = floorPointAt(t, lateral);
+    pos.y += 0.06 + 8 * radius / length;
+    // The rim intersects the edge of the disk at an angle, hiding its
+    // underside without putting another flat face at the water level.
+    const profile = [
+      new THREE.Vector2(0, -0.05),
+      new THREE.Vector2(radius - 0.08, -0.05),
+      new THREE.Vector2(radius, 0.035),
+      new THREE.Vector2(radius + 0.09, 0.02),
+      new THREE.Vector2(radius + 0.25, -1),
+    ];
+    const shelf = new THREE.Mesh(new THREE.LatheGeometry(profile, 32), passage.material);
+    shelf.position.copy(pos);
+    feature.position.copy(pos);
+    group.add(shelf, feature);
   }
 
-  // --- water features ---------------------------------------------------------------
-  const waterRand = mulberry32(mixSeed(baseSeed, 'water'));
-  const waterFeatures = [];
-  const pond = makeStillPond(randRange(waterRand, 1.0, 1.8));
-  pond.position.copy(floorPointAt(0.4, randRange(waterRand, -0.6, 0.6)));
-  pond.position.y += 0.01;
-  group.add(pond);
-  waterFeatures.push(pond);
-
-  const seep = makePressurizedSeep();
-  seep.position.copy(floorPointAt(0.82, randRange(waterRand, -0.4, 0.4)));
-  seep.position.y += 0.01;
-  group.add(seep);
-  waterFeatures.push(seep);
-
-  // --- lighting: colored spots aimed at formation highlights, plus wall switches ---
+  // Select and wire highlights within each chamber, independently of creation order.
   const lightRand = mulberry32(mixSeed(baseSeed, 'lighting'));
   const lights = [];
   const switches = [];
-  const highlightFormations = formations.filter((_, i) => i % 4 === 0).slice(0, 6);
-  for (const formation of highlightFormations) {
-    const fixturePos = formation.position.clone().add(new THREE.Vector3(randRange(lightRand, -0.8, 0.8), 0.3, randRange(lightRand, -0.8, 0.8)));
-    const fixture = makeCaveLight(lightRand, fixturePos, formation.position);
-    group.add(fixture.group);
-    lights.push(fixture);
-  }
-  // one switch per chamber, each controlling the lights nearest it
-  const chamberBounds = [
-    { tCenter: 0.28, fixtures: lights.slice(0, Math.ceil(lights.length / 2)) },
-    { tCenter: 0.72, fixtures: lights.slice(Math.ceil(lights.length / 2)) },
-  ];
-  for (const chamber of chamberBounds) {
-    if (!chamber.fixtures.length) continue;
-    const switchPos = floorPointAt(chamber.tCenter, defaultPassageRadiusFn(chamber.tCenter) * 0.9);
+  for (const [index, center] of [0.28, 0.72].entries()) {
+    const highlights = formations.filter(f => Math.floor(f.userData.t * 2) === index).slice(0, 3);
+    if (!highlights.length) continue;
+    const fixtures = highlights.map(formation => {
+      const target = new THREE.Box3().setFromObject(formation).getCenter(new THREE.Vector3());
+      const t = formation.userData.t;
+      const side = Math.sign(target.clone().sub(deckPointAt(t)).dot(across));
+      const offset = Math.sign(center - t) * 0.65 / curve.getLength();
+      const fixturePos = floorPointAt(THREE.MathUtils.clamp(t + offset, 0, 1), side * 1.04);
+      fixturePos.y += 0.05;
+      const fixture = makeCaveLight(lightRand, fixturePos, target, { intensity: 24 });
+      fixture.group.userData.t = formation.userData.t;
+      group.add(fixture.group);
+      return fixture;
+    });
+    lights.push(...fixtures);
+    const switchPos = deckPointAt(center);
+    switchPos.addScaledVector(across, 1.03);
     switchPos.y += 1.1;
-    const sw = wireSwitchToFixtures(switchPos, chamber.fixtures);
+    const sw = wireSwitchToFixtures(switchPos, fixtures);
+    sw.group.rotation.y = heading - Math.PI / 2;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.2, 0.045), passage.material);
+    post.position.set(0, -0.6, -0.035);
+    sw.group.add(post);
     group.add(sw.group);
     switches.push(sw);
   }
 
-  // --- Luray-style tuned-stalactite organ (nice-to-have easter egg) -----------------
   const organRand = mulberry32(mixSeed(baseSeed, 'organ'));
-  const organOrigin = ceilingPointAt(0.78, -defaultPassageRadiusFn(0.78) * 0.3);
+  const organOrigin = floorPointAt(0.76, -1.225);
   const organ = makeStalacpipeOrgan(organRand, organOrigin, { count: 8 });
+  for (const [i, note] of organ.notes.entries()) {
+    const top = ceilingAt(organOrigin.clone().addScaledVector(across, i * 0.35));
+    top.y += 0.05;
+    note.stalactite.position.copy(top);
+    note.strikerGroup.position.copy(top);
+    note.strikerGroup.rotation.y = heading;
+  }
   group.add(organ.group);
 
   group.userData.descentPoint = descent;
@@ -182,6 +233,7 @@ export function generateCavern(seed, opts = {}) {
   let elapsed = 0;
   return {
     group,
+    deckPointAt,
     switches,
     lights,
     organ,

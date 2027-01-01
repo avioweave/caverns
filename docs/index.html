@@ -4,13 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AvioWeave Caverns demo</title>
-<meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactite/stalagmite/column formations, walkway finish tiers, cave lighting with switches, touch-polished wear, and a Luray-style tuned-stalactite easter egg.">
+<meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactites, stalagmites, columns, flowstone and draperies, walkway finish tiers, cave lighting with switches, touch-polished wear, and a Luray-style tuned-stalactite easter egg.">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #15181c; color: #e7e9ec; display: flex; height: 100vh; }
   aside { width: 320px; padding: 14px; box-sizing: border-box; overflow: auto; background: #1b1f24; border-right: 1px solid #2b3036; }
-  main { flex: 1; position: relative; }
+  main { flex: 1; min-width: 0; min-height: 0; position: relative; }
+  @media (max-width: 680px) {
+    body { flex-direction: column-reverse; height: 100dvh; }
+    aside { width: 100%; height: 48%; }
+  }
   canvas { display: block; width: 100%; height: 100%; }
   h1 { font-size: 16px; margin: 0 0 4px; }
   p.lede { color: #9aa3ad; margin-top: 0; }
@@ -24,7 +28,7 @@
   .switchRow button { width: auto; flex: 1; }
   .organKeys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   .organKeys button { padding: 10px 4px; font-size: 11px; }
-  #stats { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; max-width: 420px; white-space: pre-wrap; }
+  #stats { display: block; margin-bottom: 10px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; max-width: 420px; white-space: pre-wrap; }
   code { color: #ffd37a; }
   .legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 </style>
@@ -47,8 +51,9 @@
 
   <fieldset>
     <legend>Camera</legend>
-    <label><input type="radio" name="cam" value="orbit" checked> Orbit (outside view)</label>
-    <label><input type="radio" name="cam" value="walk"> Walk the tour route</label>
+    <label><input type="radio" name="cam" value="orbit"> Orbit (outside view)</label>
+    <label><input type="radio" name="cam" value="walk" checked> Walk the tour route (automatic)</label>
+    <label><input type="radio" name="cam" value="organ"> Organ close-up</label>
   </fieldset>
 
   <fieldset>
@@ -58,10 +63,8 @@
 
   <fieldset>
     <legend>Great Stalacpipe Organ (easter egg)</legend>
-    <p class="lede" style="margin:0 0 6px;">Click a tuned stalactite's key to strike it — a
-      visual pulse + a short oscillator tone, same mechanism Luray's real organ uses
-      (solenoid mallet strikes a sanded, tuned stalactite), no real mallet/cave audio
-      synthesis attempted.</p>
+    <p class="lede" style="margin:0 0 6px;">Choose a key to see its mallet strike and hear a synthesized tone inspired by Luray’s organ.</p>
+    <div role="status" id="audioStatus"></div>
     <div class="organKeys" id="organKeys">—</div>
   </fieldset>
 
@@ -94,15 +97,16 @@ renderer.shadowMap.enabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0d10);
-scene.add(new THREE.AmbientLight(0x404048, 0.55));
-const sun = new THREE.DirectionalLight(0xffffff, 0.3);
+scene.add(new THREE.AmbientLight(0xfff1e3, 1.05));
+const sun = new THREE.DirectionalLight(0xfff6e7, 1.45);
 sun.position.set(10, 20, -10);
 scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
-camera.position.set(14, 10, -6);
+camera.position.set(48, 20, 3);
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(6, -4, 18);
+controls.target.set(6, -4, 23);
+controls.saveState();
 
 let cavern = null;
 let audioCtx = null;
@@ -112,6 +116,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (mode === 'organ') setCamera(mode);
 }
 window.addEventListener('resize', resize);
 
@@ -122,7 +127,7 @@ function buildSwitchUI() {
     const row = document.createElement('div');
     row.className = 'switchRow';
     const label = document.createElement('span');
-    label.textContent = `Switch ${i + 1}`;
+    label.textContent = i === 0 ? 'Rough' : 'Finished';
     label.style.width = '70px';
     const btn = document.createElement('button');
     const render = () => { btn.textContent = sw.isOn ? 'ON' : 'OFF'; };
@@ -134,19 +139,28 @@ function buildSwitchUI() {
   });
 }
 
-function playTone(freq) {
+async function playTone(freq) {
+  const status = document.getElementById('audioStatus');
   try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.frequency.value = freq;
-    osc.type = 'sine';
-    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.6);
-  } catch (e) { /* audio is optional */ }
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') await audioCtx.resume();
+    const start = audioCtx.currentTime;
+    // A short, slightly inharmonic attack over a longer pitched ring.
+    for (const [ratio, level, duration] of [[1, 0.09, 0.9], [2.73, 0.025, 0.22]]) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.frequency.value = freq * ratio;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    }
+    status.textContent = '';
+  } catch {
+    status.textContent = 'Audio unavailable. The strike animation still works.';
+  }
 }
 
 function buildOrganUI() {
@@ -156,6 +170,7 @@ function buildOrganUI() {
     const btn = document.createElement('button');
     btn.textContent = `${Math.round(note.frequency)} Hz`;
     btn.addEventListener('click', () => {
+      setCamera('organ');
       cavern.organ.strike(i);
       playTone(note.frequency);
     });
@@ -166,7 +181,9 @@ function buildOrganUI() {
 function stats() {
   const c = cavern;
   return [
-    `formations: ${c.formations.length} (stalactites/stalagmites/columns)`,
+    `formations: ${c.formations.length}`,
+    ...Object.entries(Object.groupBy(c.formations, f => f.userData.formationType))
+      .map(([kind, meshes]) => `  ${kind}: ${meshes.length}`),
     `touch-polished: ${c.formations.filter(f => f.userData.touchPolished).length}`,
     `light fixtures: ${c.lights.length}  switches: ${c.switches.length}`,
     `water: ${c.waterFeatures.map(w => w.userData.waterType).join(', ')}`,
@@ -176,9 +193,17 @@ function stats() {
 }
 
 function build(seed) {
-  if (cavern) scene.remove(cavern.group);
+  if (cavern) {
+    scene.remove(cavern.group);
+    cavern.group.traverse(object => {
+      object.geometry?.dispose();
+      object.material?.dispose();
+    });
+  }
   cavern = generateCavern(seed, { length: 46, formationCount: 26 });
   scene.add(cavern.group);
+  walkT = 0.08;
+  setCamera(mode);
   document.getElementById('stats').textContent = stats();
   buildSwitchUI();
   buildOrganUI();
@@ -191,16 +216,29 @@ document.getElementById('newSeed').addEventListener('click', () => {
   build(s);
 });
 
-let walkMode = false;
-document.querySelectorAll('input[name=cam]').forEach((r) => {
-  r.addEventListener('change', (e) => {
-    walkMode = e.target.value === 'walk';
-    if (!walkMode) controls.enabled = true;
-  });
+let walkT = 0.08;
+let mode = 'walk';
+function setCamera(next) {
+  mode = next;
+  document.querySelector(`input[value="${mode}"]`).checked = true;
+  controls.enabled = mode === 'orbit';
+  if (mode === 'orbit') {
+    controls.reset();
+  } else if (mode === 'organ') {
+    const box = new THREE.Box3().setFromObject(cavern.organ.group);
+    const target = box.getCenter(new THREE.Vector3());
+    const distance = Math.max(2.6, 3.25 / camera.aspect);
+    camera.position.copy(target).addScaledVector(cavern.group.userData.curve.getTangentAt(0.76), -distance);
+    camera.position.y -= 1.25;
+    camera.lookAt(target);
+  }
+}
+document.querySelectorAll('input[name=cam]').forEach(r => {
+  r.addEventListener('change', () => setCamera(r.value));
 });
 
-build(document.getElementById('seedInput').value);
 resize();
+build(document.getElementById('seedInput').value);
 
 // debug handles for manual camera positioning during QA — harmless in production
 window.__camera = camera;
@@ -208,21 +246,19 @@ window.__controls = controls;
 window.__scene = scene;
 
 const clock = new THREE.Clock();
-let walkT = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, clock.getDelta());
   if (cavern) cavern.update(dt);
 
-  if (walkMode && cavern && cavern.group.userData.curve) {
-    walkT = (walkT + dt * 0.02) % 1;
-    const curve = cavern.group.userData.curve;
-    const p = curve.getPointAt(walkT);
-    const look = curve.getPointAt(Math.min(1, walkT + 0.01));
-    camera.position.set(p.x, p.y + 1.5, p.z);
-    camera.lookAt(look.x, look.y + 1.5, look.z);
-    controls.enabled = false;
-  } else {
+  if (mode === 'walk') {
+    walkT += dt * 0.02;
+    if (walkT > 0.98) walkT = 0.08;
+    const p = cavern.deckPointAt(walkT);
+    const look = cavern.deckPointAt(Math.min(1, walkT + 0.08));
+    camera.position.set(p.x, p.y + 1.55, p.z);
+    camera.lookAt(look.x, look.y + 1.15, look.z);
+  } else if (mode === 'orbit') {
     controls.update();
   }
   renderer.render(scene, camera);

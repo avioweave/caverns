@@ -10,6 +10,8 @@ export {
   makeStalactite,
   makeStalagmite,
   makeColumn,
+  makeFlowstone,
+  makeDrapery,
 } from './formations.js';
 
 export { buildPassageGeometry, defaultPassageRadiusFn, passageWallMaterial, makePassage } from './passage.js';

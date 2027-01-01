@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mulberry32 } from './rng.js';
 
 // Cave passage / chamber shell: a tunnel mesh built by ring-stacking cross-sections
 // along a centerline curve, same technique as formations.js but following a 3D path
@@ -21,6 +20,7 @@ import { mulberry32 } from './rng.js';
  *   default is a passage that widens into two chambers.
  * @param {number} [opts.tubularSegments=120]
  * @param {number} [opts.radialSegments=16]
+ * @param {number} [opts.floorDepth] flatten the floor this far below a horizontal route
  * @param {number} [opts.bumpiness=0.28] fraction of local radius perturbed by rock noise
  * @returns {{geometry: THREE.BufferGeometry, curve: THREE.CatmullRomCurve3}}
  */
@@ -29,6 +29,7 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
     radiusFn = defaultPassageRadiusFn,
     tubularSegments = 120,
     radialSegments = 16,
+    floorDepth,
     bumpiness = 0.28,
   } = opts;
 
@@ -37,7 +38,7 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
   }
 
   const curve = new THREE.CatmullRomCurve3(pathPoints, false, 'catmullrom', 0.5);
-  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const frames = floorDepth == null && curve.computeFrenetFrames(tubularSegments, false);
 
   const positions = [];
   const uvs = [];
@@ -46,27 +47,33 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
   // coherent per-angle noise phase (shared across rings) so the wall noise reads as
   // rock texture rather than static
   const anglePhase = [];
-  for (let a = 0; a <= radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
+  for (let a = 0; a < radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
   const alongPhase = rand() * 1000;
 
   for (let i = 0; i <= tubularSegments; i++) {
     const t = i / tubularSegments;
     const center = curve.getPointAt(t);
-    const normal = frames.normals[i];
-    const binormal = frames.binormals[i];
+    // The show cave has level cross-sections, even on a descent. Keep the
+    // general Frenet-frame tube for callers with arbitrary 3D paths.
+    const normal = frames ? frames.normals[i] : new THREE.Vector3()
+      .crossVectors(new THREE.Vector3(0, 1, 0), curve.getTangentAt(t)).normalize();
+    const binormal = frames ? frames.binormals[i] : new THREE.Vector3(0, 1, 0);
     const baseR = radiusFn(t);
 
     for (let seg = 0; seg <= radialSegments; seg++) {
-      const theta = (seg / radialSegments) * Math.PI * 2;
+      const theta = ((seg % radialSegments) / radialSegments) * Math.PI * 2;
       const bump =
         1 +
         bumpiness *
           0.5 *
-          (Math.sin(theta * 5 + anglePhase[seg] + alongPhase) * 0.6 +
+          (Math.sin(theta * 5 + anglePhase[seg % radialSegments] + alongPhase) * 0.6 +
             Math.sin(theta * 2 - t * 20 + alongPhase) * 0.4);
-      const r = Math.max(0.3, baseR * bump);
-      const cx = Math.cos(theta) * r;
-      const cy = Math.sin(theta) * r;
+      // Ease into the smooth lower wall near the spring line.
+      const noise = frames ? 1 : THREE.MathUtils.smoothstep(Math.sin(theta), 0, 0.45);
+      const r = Math.max(0.3, baseR * (1 + noise * (bump - 1)));
+      const lower = !frames && Math.sin(theta) < 0;
+      const cx = Math.cos(theta) * (lower ? baseR : r);
+      const cy = lower ? Math.max(-floorDepth, Math.sin(theta) * baseR) : Math.sin(theta) * r;
       const point = new THREE.Vector3()
         .copy(center)
         .addScaledVector(normal, cx)
@@ -83,8 +90,8 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
       const b = a + 1;
       const c = a + ringVerts;
       const d = c + 1;
-      // reversed winding vs. formations: camera is inside, normals must point inward
-      indices.push(a, b, c, b, d, c);
+      // Along the route crossed with the ring tangent points into the tube.
+      indices.push(a, c, b, b, c, d);
     }
   }
 

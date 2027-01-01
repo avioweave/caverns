@@ -55,7 +55,7 @@ export function buildWalkwayRibbon(pathPoints, opts = {}) {
       const b = a + 1;
       const c = a + rowVerts;
       const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      indices.push(a, b, c, b, d, c);
     }
   }
 
@@ -82,7 +82,7 @@ export function buildRailing(pathPoints, side, opts = {}) {
     const a = pathPoints[i - 1];
     const b = pathPoints[i];
     acc += Math.hypot(b.x - a.x, b.z - a.z);
-    if (acc >= postSpacing) {
+    if (acc >= postSpacing || i === pathPoints.length - 1) {
       postPositions.push(b);
       acc = 0;
     }
@@ -113,6 +113,10 @@ export function buildRailing(pathPoints, side, opts = {}) {
   return group;
 }
 
+function concreteCamber(side, width) {
+  return 0.015 * (1 - 2 * Math.abs(side) / width);
+}
+
 /**
  * Finished tier: poured-concrete ribbon (smooth, slight camber) plus railings on both
  * sides. "some have concrete walkways with railing."
@@ -122,7 +126,7 @@ export function makeConcreteWalkway(rand, pathPoints, opts = {}) {
   const geom = buildWalkwayRibbon(pathPoints, {
     width,
     widthSegments: 4,
-    displaceY: (u, crossPos) => -0.015 * Math.abs(crossPos - 0.5) * 2 + 0.015, // gentle camber, drains to edges
+    displaceY: (u, crossPos, side) => concreteCamber(side * width, width),
   });
   const mat = new THREE.MeshStandardMaterial({ color: 0x8c8c8c, roughness: 0.75, metalness: 0.02 });
   const deck = new THREE.Mesh(geom, mat);
@@ -149,6 +153,9 @@ export function makeRoughWalkway(rand, pathPoints, opts = {}) {
     strokeSeed.push({ angle: randRange(rand, 0, Math.PI), depth: randRange(rand, 0.015, 0.05) });
   }
   const displaceY = (u, crossPos) => {
+    if (u === 1 && opts.joinConcreteWidth) {
+      return concreteCamber((crossPos - 0.5) * width, opts.joinConcreteWidth);
+    }
     const idx = Math.min(strokeSeed.length - 1, Math.floor(u * (strokeSeed.length - 1)));
     const s = strokeSeed[idx];
     // chisel-facet pattern: straight-line grooves at a fixed stroke angle, faceted (not smooth)

@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import {
+  generateCavern, makeFlowstone, makeDrapery, mulberry32, touchPolishedMaterial,
+  buildSpikeGeometry, buildColumnGeometry, buildPassageGeometry,
+} from '../src/index.js';
+
+const cave = generateCavern('skyline-1', { formationCount: 26 });
+const curve = cave.group.userData.curve;
+const across = new THREE.Vector3(1, 0, -0.25).normalize();
+const lateral = p => p.clone().sub(curve.getPointAt(0)).dot(across);
+
+test('Pages uses the same source as the library', () => {
+  for (const file of readdirSync(new URL('../src/', import.meta.url))) {
+    const read = dir => readFileSync(new URL(`../${dir}/${file}`, import.meta.url), 'utf8');
+    assert.equal(read('docs/src'), read('src'), file);
+  }
+});
+
+test('flowstone flares at the foot and drapery has folds and a scalloped hem', () => {
+  const flow = makeFlowstone(mulberry32(1));
+  const curtain = makeDrapery(mulberry32(1));
+  const row = (mesh, v) => {
+    const { position, uv } = mesh.geometry.attributes;
+    return Array.from({ length: position.count }, (_, i) => i)
+      .filter(i => uv.getY(i) === v).map(i => new THREE.Vector3().fromBufferAttribute(position, i));
+  };
+  const depth = points => Math.max(...points.map(p => p.z));
+  assert.ok(depth(row(flow, 0)) > depth(row(flow, 1)) * 3);
+  const hem = row(curtain, 0);
+  assert.ok(hem.filter((p, i) => p.z * hem[i - 1]?.z < 0).length >= 8);
+  const heights = hem.map(p => p.y);
+  assert.ok(Math.max(...heights) - Math.min(...heights) > 0.4);
+  for (const mesh of [flow, curtain]) {
+    assert.equal(mesh.material.side, THREE.DoubleSide);
+    assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite));
+  }
+});
+
+test('ring seams close and passage faces point inward', () => {
+  const rand = mulberry32(4);
+  const path = [new THREE.Vector3(), new THREE.Vector3(0, 0, 10)];
+  const tube = buildPassageGeometry(rand, path).geometry;
+  for (const [geometry, segments] of [[tube, 16], [buildSpikeGeometry(rand), 10], [buildColumnGeometry(rand), 12]]) {
+    const { position, normal } = geometry.attributes;
+    for (let i = 0; i < position.count; i += segments + 1) {
+      const p = new THREE.Vector3().fromBufferAttribute(position, i);
+      assert.deepEqual(p, new THREE.Vector3().fromBufferAttribute(position, i + segments));
+      if (geometry === tube) {
+        p.z = 0;
+        assert.ok(p.dot(new THREE.Vector3().fromBufferAttribute(normal, i)) < 0);
+      }
+    }
+  }
+});
+
+test('seeded layouts honor the count and give one actual polished stalagmite within reach', () => {
+  for (const n of [0, 1, 5, 22, 26]) {
+    const { formations } = generateCavern(n, { length: 30, formationCount: n });
+    assert.equal(formations.length, n);
+    if (n >= 5) assert.deepEqual(new Set(formations.map(m => m.userData.formationType)),
+      new Set(['stalagmite', 'stalactite', 'column', 'flowstone', 'drapery']));
+    const polished = formations.filter(m => m.userData.touchPolished);
+    assert.equal(polished.length, n ? 1 : 0);
+    if (!n) continue;
+    const [m] = polished;
+    assert.equal(m.userData.formationType, 'stalagmite');
+    assert.equal(m.material.roughness, touchPolishedMaterial().roughness);
+    assert.ok(m.userData.t > 0.5 && m.userData.t < 0.85);
+    assert.ok(Math.abs(lateral(m.position)) > 1 && Math.abs(lateral(m.position)) < 1.5);
+  }
+});
+
+test('ceilings meet the tops of columns, stalactites and organ notes', () => {
+  const passage = cave.group.children.find(c => c.userData.curve);
+  const hanging = cave.formations.filter(f => ['column', 'stalactite'].includes(f.userData.formationType));
+  for (const m of [...hanging, ...cave.organ.notes.map(n => n.stalactite)]) {
+    const { x, z } = m.position;
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
+    const top = ray.intersectObject(passage)[0].point;
+    const bounds = new THREE.Box3().setFromObject(m);
+    assert.ok(bounds.max.y >= top.y && bounds.min.y < top.y);
+  }
+});
+
+test('both decks face up and meet once at the same height', () => {
+  const decks = Object.values(cave.walkway).map(group => group.children[0]);
+  const mid = cave.deckPointAt(0.5);
+  const along = new THREE.Vector3(0.25, 0, 1).normalize();
+  for (const [i, deck] of decks.entries()) {
+    const { normal, position } = deck.geometry.attributes;
+    const distances = [];
+    for (let j = 0; j < position.count; j++) {
+      assert.ok(normal.getY(j) > 0);
+      const p = new THREE.Vector3().fromBufferAttribute(position, j);
+      distances.push(p.clone().sub(mid).dot(along));
+      if (Math.abs(distances.at(-1)) < 1e-5) {
+        const expected = mid.y + 0.015 * (1 - Math.abs(lateral(p)) / 0.9);
+        assert.ok(Math.abs(expected - p.y) < 1e-5);
+      }
+    }
+    assert.ok(Math.abs(i ? Math.min(...distances) : Math.max(...distances)) < 1e-5);
+  }
+  const end = cave.deckPointAt(1);
+  for (const railing of cave.walkway.finished.children.slice(1)) {
+    const posts = railing.children.filter(o => o.geometry.type === 'BoxGeometry');
+    assert.ok(Math.abs(posts.at(-1).position.clone().sub(end).dot(along)) < 1e-5);
+  }
+});
+
+test('water clears both decks and the rock beneath it throughout the ripple', () => {
+  const [pond, seep] = cave.waterFeatures;
+  const rock = cave.group.children.filter(c => c.geometry?.type === 'LatheGeometry');
+  assert.equal(rock.length, 2);
+  for (const [i, surface] of [pond, seep.children[0]].entries()) {
+    const feature = cave.waterFeatures[i];
+    const radius = surface.geometry.parameters.radius;
+    assert.ok(Math.abs(lateral(feature.position)) - radius > 0.9);
+    rock[i].updateMatrixWorld();
+    const center = feature.position.clone();
+    center.y += 1;
+    const down = new THREE.Raycaster(center, new THREE.Vector3(0, -1, 0));
+    assert.ok(down.intersectObject(rock[i])[0].distance > 1.02);
+    const floor = cave.group.children.find(c => c.userData.curve);
+    for (let a = 0; a < 2 * Math.PI; a += Math.PI / 8) {
+      const origin = feature.position.clone().add(new THREE.Vector3(radius * Math.cos(a), 1, radius * Math.sin(a)));
+      const ray = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0));
+      assert.ok(ray.intersectObject(floor)[0].distance > 1.02);
+    }
+  }
+  for (let i = 0; i < 40; i++) {
+    cave.update(0.1);
+    const dome = new THREE.Box3().setFromObject(seep.userData.domeMesh);
+    assert.ok(dome.min.y > seep.position.y + 0.005);
+  }
+});
+
+test('each switch controls only targets in its own chamber', () => {
+  assert.equal(cave.switches.length, 2);
+  for (const [i, sw] of cave.switches.entries()) {
+    sw.toggle();
+    const changed = cave.lights.filter(f => !f.light.intensity);
+    assert.equal(changed.length, 3);
+    for (const f of changed) {
+      const target = f.light.target.getWorldPosition(new THREE.Vector3());
+      assert.equal(target.z < curve.getPointAt(0.5).z, i === 0);
+    }
+    sw.toggle();
+    assert.ok(cave.lights.every(f => f.light.intensity > 0));
+  }
+});
+
+test('a mallet advances toward its own note at peak brightness then retracts', () => {
+  const note = cave.organ.notes[3];
+  const plunger = note.strikerGroup.children[1];
+  const rest = plunger.position.x;
+  cave.organ.strike(3);
+  cave.update(0.056);
+  assert.ok(plunger.position.x < rest);
+  assert.ok(note.stalactite.material.emissive.r > 0.5);
+  assert.equal(cave.organ.notes[2].stalactite.material.emissive.r, 0);
+  cave.update(0.3);
+  assert.equal(plunger.position.x, rest);
+  assert.equal(note.stalactite.material.emissive.r, 0);
+});

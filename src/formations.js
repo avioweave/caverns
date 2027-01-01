@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { mulberry32, randRange } from './rng.js';
+import { randRange } from './rng.js';
 
 // Stalactite / stalagmite / column geometry builders.
 //
-// All three formation types share one core shape: a tapered, slightly lumpy, slightly
+// The three radial formation types share one core shape: a tapered, slightly lumpy, slightly
 // leaning "spike" built ring-by-ring along local +Y, from a wide attachment end to a
 // narrow tip (or, for columns, narrow at a waist and wide at both ends where it fuses
 // into ceiling and floor). This mirrors the ring-stack approach avioweave/boulders and
@@ -51,14 +51,13 @@ export function buildSpikeGeometry(rand, opts = {}) {
   } = opts;
 
   const positions = [];
-  const normals = [];
   const uvs = [];
   const indices = [];
 
   // Per-angle fine noise phase so the bumpy surface is coherent ring-to-ring
   // instead of pure per-vertex static (reads as rock texture, not confetti).
   const anglePhase = [];
-  for (let a = 0; a <= radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
+  for (let a = 0; a < radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
 
   const leanDirX = randRange(rand, -1, 1);
   const leanDirZ = randRange(rand, -1, 1);
@@ -77,8 +76,8 @@ export function buildSpikeGeometry(rand, opts = {}) {
     const offZ = (leanDirZ / leanLen) * lean * smooth(t);
 
     for (let seg = 0; seg <= radialSegments; seg++) {
-      const theta = (seg / radialSegments) * Math.PI * 2;
-      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * 3 + anglePhase[seg] + t * 7);
+      const theta = ((seg % radialSegments) / radialSegments) * Math.PI * 2;
+      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * 3 + anglePhase[seg % radialSegments] + t * 7);
       const rr = Math.max(0.002, r * bump);
       const x = Math.cos(theta) * rr + offX;
       const z = Math.sin(theta) * rr + offZ;
@@ -140,7 +139,7 @@ export function buildColumnGeometry(rand, opts = {}) {
   const uvs = [];
   const indices = [];
   const anglePhase = [];
-  for (let a = 0; a <= radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
+  for (let a = 0; a < radialSegments; a++) anglePhase.push(rand() * Math.PI * 2);
 
   for (let ring = 0; ring <= rings; ring++) {
     const t = ring / rings;
@@ -152,8 +151,8 @@ export function buildColumnGeometry(rand, opts = {}) {
       r = THREE.MathUtils.lerp(waistRadius, topRadius, smooth((t - waistAt) / (1 - waistAt)));
     }
     for (let seg = 0; seg <= radialSegments; seg++) {
-      const theta = (seg / radialSegments) * Math.PI * 2;
-      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * 4 + anglePhase[seg] + t * 9);
+      const theta = ((seg % radialSegments) / radialSegments) * Math.PI * 2;
+      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * 4 + anglePhase[seg % radialSegments] + t * 9);
       const rr = Math.max(0.01, r * bump);
       const x = Math.cos(theta) * rr;
       const z = Math.sin(theta) * rr;
@@ -251,4 +250,58 @@ export function makeColumn(rand, opts = {}) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+// A sheet of calcite has open edges and two visible faces. Sample the surface
+// across its width so folds and scallops remain continuous down the deposit.
+function mineralSheet(type, pointAt) {
+  const geometry = new THREE.PlaneGeometry(1, 1, 48, 24);
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const { x, y, z } = pointAt(uv.getX(i), uv.getY(i));
+    position.setXYZ(i, x, y, z);
+  }
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  const material = naturalFormationMaterial();
+  material.side = THREE.DoubleSide;
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.formationType = type;
+  mesh.userData.touchPolished = false;
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** A broad wall deposit with ribbed cascades and a terraced apron toward +Z. */
+export function makeFlowstone(rand, opts = {}) {
+  const { width = 2.8, height = 2, depth = 0.8, wallZ = () => 0 } = opts;
+  const phase = rand() * Math.PI * 2;
+  return mineralSheet('flowstone', (u, v) => {
+    const x = (u - 0.5) * width;
+    const ridge = Math.sin(12 * Math.PI * u + phase + v);
+    const y = height * v * (0.94 + 0.06 * ridge);
+    const terrace = v - Math.sin(v * 10 * Math.PI) / (10 * Math.PI);
+    const apron = 0.22 + 0.78 * (1 - terrace) ** 2;
+    const z = wallZ(x, y) + depth * apron * (0.9 + 0.1 * ridge) * Math.sin(Math.PI * u) - 0.03;
+    return { x, y, z };
+  });
+}
+
+/** A thin hanging curtain, folded across its width with an uneven lower edge. */
+export function makeDrapery(rand, opts = {}) {
+  const { width = 2.2, height = 1.8, depth = 0.16, ceilingY = () => 0 } = opts;
+  const phase = rand() * Math.PI * 2;
+  const folds = Math.floor(randRange(rand, 4, 7));
+  // Only the top row touches the roof. Trace each fold's anchor once.
+  const anchors = new Map();
+  return mineralSheet('drapery', (u, v) => {
+    const x = (u - 0.5) * width;
+    const wave = 2 * Math.PI * folds * u + phase;
+    const z = depth * Math.sin(wave + v * 0.45) * (1.25 - 0.5 * v);
+    const drop = height * (0.65 + 0.27 * Math.sin(u * Math.PI) + 0.08 * Math.cos(wave));
+    if (!anchors.has(u)) anchors.set(u, ceilingY(x, z));
+    const y = anchors.get(u) + 0.04 - drop * (1 - v);
+    return { x, y, z };
+  });
 }
