@@ -37,10 +37,13 @@ test('wireSwitchToFixtures drives every fixture in lockstep', () => {
   assert.equal(f2.light.intensity, 0);
 });
 
-test('still pond is a flat circular surface (no update behavior)', () => {
+test('still pond is a real reflective surface with a flowing ripple animation', () => {
   const pond = makeStillPond(2);
   assert.equal(pond.userData.waterType, 'still-pond');
-  assert.equal(pond.userData.update, undefined);
+  assert.equal(typeof pond.userData.update, 'function');
+  assert.ok(pond.isReflector, 'the still pond should be a real mirror, not a flat colored disc');
+  pond.userData.update(1.5);
+  assert.equal(pond.material.uniforms.time.value, 1.5);
 });
 
 test('pressurized seep has a continuous bounded update, never growing unbounded (no eruption cycle)', () => {

@@ -6,7 +6,11 @@ import { randPick } from './rng.js';
 // fixtures on/off. This is deliberately a *system* (fixtures + switches you can see and
 // flip), not a scene-wide ambient/fog setting — see README "Lighting system" section.
 
-const ACCENT_COLORS = [0xff6a3d, 0x3dafff, 0x6bff6b, 0xffcf3d, 0xff3dd8, 0x8f6bff];
+// Real show-cave lighting (Skyline, Luray) is warm incandescent/halogen accent
+// lighting aimed to rake across formation texture, occasionally a cool white or pale
+// blue-green used sparingly near water — never the garish neon magenta/violet a first
+// pass used here. Every color below is a plausible real gel/lamp-temperature choice.
+const ACCENT_COLORS = [0xffb877, 0xffd9a0, 0xfff1d6, 0xd9c79a, 0xbcd6d2, 0xe8e0c8];
 
 /**
  * One cave light fixture: a small housing mesh plus the actual THREE light. Returned
@@ -36,6 +40,13 @@ export function makeCaveLight(rand, position, target, opts = {}) {
 
   const spot = new THREE.SpotLight(color, on ? intensity : 0, 12, Math.PI / 5, 0.5, 1.4);
   spot.position.set(0, 0, 0);
+  // Shadows are opt-in per fixture (see makeCaveLight's `castShadow` option) —
+  // enabling every accent light's shadow map at once is extremely costly on
+  // software/SwiftShader rendering (see AUDIT.md); the demo enables it on a small
+  // subset of fixtures, not all of them.
+  spot.castShadow = opts.castShadow ?? false;
+  spot.shadow.mapSize.set(256, 256);
+  spot.shadow.bias = -0.002;
   const targetObj = new THREE.Object3D();
   targetObj.position.copy(target.clone().sub(position));
   group.add(targetObj);

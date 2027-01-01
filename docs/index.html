@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AvioWeave Caverns demo</title>
-<meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactites, stalagmites, columns, flowstone and draperies, walkway finish tiers, cave lighting with switches, touch-polished wear, and a Luray-style tuned-stalactite easter egg.">
+<meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactites, stalagmites, columns, flowstone and draperies, curved walkway finish tiers, cave lighting with switches and shadows, a reflective animated pond, a dedicated Luray-style Stalacpipe Organ chamber, a gemstone gift shop, and a free walk/look camera.">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }</script>
 <style>
   :root { color-scheme: dark; }
@@ -31,6 +31,7 @@
   #stats { display: block; margin-bottom: 10px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; max-width: 420px; white-space: pre-wrap; }
   code { color: #ffd37a; }
   .legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  #freeHint { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; pointer-events: none; }
 </style>
     <link rel="icon" type="image/svg+xml" href="./icon.svg">
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
@@ -38,8 +39,9 @@
 <body>
 <aside>
   <h1>AvioWeave Caverns <small>demo</small></h1>
-  <p class="lede">A procedurally generated show cave: gift-shop entryway → descent → rough
-    original-exploration chamber → finished tourist chamber, grounded in Skyline Caverns
+  <p class="lede">A procedurally generated show cave: gift-shop entryway (exterior +
+    interior) → descent → rough original-exploration chamber → finished tourist
+    chamber → a dedicated Stalacpipe Organ room, grounded in Skyline Caverns
     (Front Royal, VA) and Luray Caverns' Great Stalacpipe Organ.</p>
 
   <fieldset>
@@ -53,7 +55,8 @@
     <legend>Camera</legend>
     <label><input type="radio" name="cam" value="orbit"> Orbit (outside view)</label>
     <label><input type="radio" name="cam" value="walk" checked> Walk the tour route (automatic)</label>
-    <label><input type="radio" name="cam" value="organ"> Organ close-up</label>
+    <label><input type="radio" name="cam" value="organ"> Organ chamber close-up</label>
+    <label><input type="radio" name="cam" value="free"> Free walk (WASD + mouse-look)</label>
   </fieldset>
 
   <fieldset>
@@ -63,7 +66,10 @@
 
   <fieldset>
     <legend>Great Stalacpipe Organ (easter egg)</legend>
-    <p class="lede" style="margin:0 0 6px;">Choose a key to see its mallet strike and hear a synthesized tone inspired by Luray’s organ.</p>
+    <p class="lede" style="margin:0 0 6px;">Real mechanism: Luray's organ strikes real
+      stalactites scattered across a dedicated room with solenoid rubber mallets, one
+      per note. Choose a key to see ITS OWN stalactite strike, at its own spot in the
+      chamber, and hear a synthesized rubber-mallet-on-stone tone.</p>
     <div role="status" id="audioStatus"></div>
     <div class="organKeys" id="organKeys">—</div>
   </fieldset>
@@ -84,6 +90,7 @@
 </aside>
 <main>
   <canvas id="scene"></canvas>
+  <div id="freeHint" hidden>Click the canvas to look around. WASD/arrows to move, mouse to look, Esc to release.</div>
 </main>
 <script type="module">
 import * as THREE from 'three';
@@ -94,12 +101,15 @@ const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0d10);
-scene.add(new THREE.AmbientLight(0xfff1e3, 1.05));
-const sun = new THREE.DirectionalLight(0xfff6e7, 1.45);
+scene.add(new THREE.AmbientLight(0xfff1e3, 0.35));
+const sun = new THREE.DirectionalLight(0xfff6e7, 1.1);
 sun.position.set(10, 20, -10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(512, 512);
 scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500);
@@ -139,21 +149,60 @@ function buildSwitchUI() {
   });
 }
 
+// Struck-rubber-mallet-on-stone synthesis: a sharp noise-burst transient (the mallet
+// impact) feeding a short resonant filter sweep, plus a handful of slightly inharmonic
+// partials (real stalactites are irregular solid rock, not a tuned tube/string, so
+// their partials are NOT a clean harmonic series) each with its own short decay. This
+// reads far closer to a struck mineral formation than a single pure-tone oscillator;
+// it is still fully synthesized — no recording of the real Luray organ was used (none
+// is licensed for reuse here), see AUDIT.md for that honest limit.
 async function playTone(freq) {
   const status = document.getElementById('audioStatus');
   try {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') await audioCtx.resume();
     const start = audioCtx.currentTime;
-    // A short, slightly inharmonic attack over a longer pitched ring.
-    for (const [ratio, level, duration] of [[1, 0.09, 0.9], [2.73, 0.025, 0.22]]) {
+    const master = audioCtx.createGain();
+    master.gain.value = 1;
+    master.connect(audioCtx.destination);
+
+    // 1) Impact transient: a very short burst of filtered noise — the "thwack" of the
+    // rubber mallet tip hitting rock, before the rock's own ringing takes over.
+    const noiseDur = 0.05;
+    const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * noiseDur, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const noiseFilter = audioCtx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.value = freq * 2.4;
+    noiseFilter.Q.value = 1.1;
+    const noiseGain = audioCtx.createGain();
+    noiseGain.gain.setValueAtTime(0.22, start);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0008, start + noiseDur);
+    noise.connect(noiseFilter).connect(noiseGain).connect(master);
+    noise.start(start);
+    noise.stop(start + noiseDur);
+
+    // 2) Inharmonic partials: real rock doesn't ring as a clean harmonic series, so
+    // ratios are deliberately slightly off-integer, each decaying at its own rate
+    // (higher partials die faster, like a real struck mineral formation).
+    const partials = [
+      [1.0, 0.22, 1.1],
+      [2.42, 0.07, 0.55],
+      [3.76, 0.045, 0.32],
+      [5.18, 0.02, 0.18],
+    ];
+    for (const [ratio, level, duration] of partials) {
       const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
       const gain = audioCtx.createGain();
       osc.frequency.value = freq * ratio;
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(level, start + 0.004);
+      gain.gain.linearRampToValueAtTime(level, start + 0.006);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      osc.connect(gain).connect(audioCtx.destination);
+      osc.connect(gain).connect(master);
       osc.start(start);
       osc.stop(start + duration);
     }
@@ -186,9 +235,10 @@ function stats() {
       .map(([kind, meshes]) => `  ${kind}: ${meshes.length}`),
     `touch-polished: ${c.formations.filter(f => f.userData.touchPolished).length}`,
     `light fixtures: ${c.lights.length}  switches: ${c.switches.length}`,
-    `water: ${c.waterFeatures.map(w => w.userData.waterType).join(', ')}`,
-    `organ notes: ${c.organ.notes.length} (tuned stalactites)`,
-    `walkway: rough (crude, pickaxe) + finished (concrete, railed)`,
+    `water: ${c.waterFeatures.map(w => w.userData.waterType).join(', ')} (animated ripple; still pond is a real mirror)`,
+    `organ: ${c.organ.notes.length} notes scattered across a ${c.organ.chamber.radius.toFixed(1)}m dedicated chamber`,
+    `walkway: rough (crude, pickaxe) + finished (concrete, railed), real S-curve route`,
+    `gift shop: ${Object.keys(c.entryway.userData.giftShop.userData.fixtures).length} real-fixture types (windswept tree, treasure-chest bins, shadow-box shelving, stepped bins, geodes+agate, dice, sifting station)`,
   ].join('\n');
 }
 
@@ -202,7 +252,11 @@ function build(seed) {
   }
   cavern = generateCavern(seed, { length: 46, formationCount: 26 });
   scene.add(cavern.group);
+  cavern.group.updateMatrixWorld(true);
   walkT = 0.08;
+  freePos.copy(cavern.deckPointAt(0.1));
+  freePos.y += 1.6;
+  freeYaw = 0; freePitch = 0;
   setCamera(mode);
   document.getElementById('stats').textContent = stats();
   buildSwitchUI();
@@ -218,19 +272,142 @@ document.getElementById('newSeed').addEventListener('click', () => {
 
 let walkT = 0.08;
 let mode = 'walk';
+
+// --- Free walk/look camera ---------------------------------------------------------
+// Real pointer-lock mouse-look + WASD/arrow movement, with collision against the
+// cavern's reported bounds (main tube radius profile, side corridor segment, organ
+// chamber circle) so the player can't walk through cave walls.
+const freePos = new THREE.Vector3(0, 1.6, 0);
+let freeYaw = 0, freePitch = 0;
+const freeKeys = new Set();
+const freeHint = document.getElementById('freeHint');
+
+canvas.addEventListener('click', () => {
+  if (mode === 'free') canvas.requestPointerLock?.();
+});
+document.addEventListener('pointerlockchange', () => {
+  freeHint.hidden = !(mode === 'free' && document.pointerLockElement === canvas);
+});
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  freeYaw -= e.movementX * 0.0022;
+  freePitch -= e.movementY * 0.0022;
+  freePitch = THREE.MathUtils.clamp(freePitch, -Math.PI / 2 + 0.05, Math.PI / 2 - 0.05);
+});
+window.addEventListener('keydown', (e) => {
+  freeKeys.add(e.code);
+  if (e.code === 'Escape' && document.pointerLockElement === canvas) document.exitPointerLock();
+});
+window.addEventListener('keyup', (e) => freeKeys.delete(e.code));
+
+function resolveCollision(pos) {
+  // Each bound volume reports whether pos is inside it, and if not, the nearest point
+  // on its surface. The player is valid if inside ANY volume; otherwise snap to the
+  // closest volume's edge (a simple but effective multi-room collision scheme).
+  const bounds = cavern.bounds;
+  let best = null;
+  for (const b of bounds) {
+    if (b.type === 'tube') {
+      const curve = b.curve;
+      // coarse nearest-t search along the curve, then refine
+      let bestT = 0, bestD = Infinity;
+      for (let i = 0; i <= 60; i++) {
+        const t = i / 60;
+        const d = curve.getPointAt(t).distanceToSquared(pos);
+        if (d < bestD) { bestD = d; bestT = t; }
+      }
+      const c = curve.getPointAt(bestT);
+      const r = b.radiusFn(bestT) - 0.45;
+      const dx = pos.x - c.x, dz = pos.z - c.z;
+      const horizDist = Math.hypot(dx, dz);
+      const floorY = c.y - b.floorDepth + 1.6;
+      const inside = horizDist < r && Math.abs(pos.y - floorY) < 1.3;
+      if (inside) return pos;
+      if (horizDist > 0) {
+        const scale = Math.min(1, r / horizDist);
+        const candidate = new THREE.Vector3(c.x + dx * scale, floorY, c.z + dz * scale);
+        const d = candidate.distanceToSquared(pos);
+        if (!best || d < best.d) best = { d, point: candidate };
+      }
+    } else if (b.type === 'segment') {
+      const ab = b.b.clone().sub(b.a);
+      const len2 = ab.lengthSq() || 1;
+      const t = THREE.MathUtils.clamp(pos.clone().sub(b.a).dot(ab) / len2, 0, 1);
+      const closest = b.a.clone().addScaledVector(ab, t);
+      const horiz = new THREE.Vector3(pos.x - closest.x, 0, pos.z - closest.z);
+      const dist = horiz.length();
+      const r = b.radius - 0.4;
+      const floorY = closest.y + 1.6;
+      const inside = dist < r && Math.abs(pos.y - floorY) < 1.3;
+      if (inside) return pos;
+      if (dist > 0) {
+        const scale = Math.min(1, r / dist);
+        const candidate = new THREE.Vector3(closest.x + horiz.x * scale, floorY, closest.z + horiz.z * scale);
+        const d = candidate.distanceToSquared(pos);
+        if (!best || d < best.d) best = { d, point: candidate };
+      }
+    } else if (b.type === 'circle') {
+      const horiz = new THREE.Vector3(pos.x - b.center.x, 0, pos.z - b.center.z);
+      const dist = horiz.length();
+      const r = b.radius;
+      const floorY = b.center.y + 1.6;
+      const inside = dist < r && Math.abs(pos.y - floorY) < 1.3;
+      if (inside) return pos;
+      if (dist > 0) {
+        const scale = Math.min(1, r / dist);
+        const candidate = new THREE.Vector3(b.center.x + horiz.x * scale, floorY, b.center.z + horiz.z * scale);
+        const d = candidate.distanceToSquared(pos);
+        if (!best || d < best.d) best = { d, point: candidate };
+      }
+    } else if (b.type === 'box') {
+      const floorY = b.floorY + 1.6;
+      const cx = THREE.MathUtils.clamp(pos.x, b.min.x, b.max.x);
+      const cz = THREE.MathUtils.clamp(pos.z, b.min.z, b.max.z);
+      const inside = cx === pos.x && cz === pos.z && Math.abs(pos.y - floorY) < 1.3;
+      if (inside) return pos;
+      const candidate = new THREE.Vector3(cx, floorY, cz);
+      const d = candidate.distanceToSquared(pos);
+      if (!best || d < best.d) best = { d, point: candidate };
+    }
+  }
+  return best ? best.point : pos;
+}
+
+function updateFreeCamera(dt) {
+  camera.rotation.order = 'YXZ';
+  camera.rotation.set(freePitch, freeYaw, 0);
+  const speed = (freeKeys.has('ShiftLeft') ? 6.5 : 3.2);
+  const forward = new THREE.Vector3(Math.sin(freeYaw), 0, Math.cos(freeYaw));
+  const right = new THREE.Vector3(forward.z, 0, -forward.x);
+  const move = new THREE.Vector3();
+  if (freeKeys.has('KeyW') || freeKeys.has('ArrowUp')) move.add(forward);
+  if (freeKeys.has('KeyS') || freeKeys.has('ArrowDown')) move.sub(forward);
+  if (freeKeys.has('KeyD') || freeKeys.has('ArrowRight')) move.add(right);
+  if (freeKeys.has('KeyA') || freeKeys.has('ArrowLeft')) move.sub(right);
+  if (move.lengthSq() > 0) {
+    move.normalize().multiplyScalar(speed * dt);
+    freePos.add(move);
+  }
+  const resolved = resolveCollision(freePos);
+  freePos.copy(resolved);
+  camera.position.copy(freePos);
+}
+
 function setCamera(next) {
   mode = next;
   document.querySelector(`input[value="${mode}"]`).checked = true;
   controls.enabled = mode === 'orbit';
+  freeHint.hidden = mode !== 'free' || document.pointerLockElement !== canvas;
   if (mode === 'orbit') {
     controls.reset();
   } else if (mode === 'organ') {
-    const box = new THREE.Box3().setFromObject(cavern.organ.group);
+    const listen = cavern.organ.listenPoint;
+    const box = new THREE.Box3().setFromObject(cavern.organ.chamber.group);
     const target = box.getCenter(new THREE.Vector3());
-    const distance = Math.max(2.6, 3.25 / camera.aspect);
-    camera.position.copy(target).addScaledVector(cavern.group.userData.curve.getTangentAt(0.76), -distance);
-    camera.position.y -= 1.25;
-    camera.lookAt(target);
+    camera.position.copy(listen);
+    camera.lookAt(target.x, target.y + 1.5, target.z);
+  } else if (mode === 'free') {
+    camera.rotation.order = 'YXZ';
   }
 }
 document.querySelectorAll('input[name=cam]').forEach(r => {
@@ -244,6 +421,8 @@ build(document.getElementById('seedInput').value);
 window.__camera = camera;
 window.__controls = controls;
 window.__scene = scene;
+window.__free = { pos: freePos, setYawPitch: (y, p) => { freeYaw = y; freePitch = p; } };
+window.THREE = THREE;
 
 const clock = new THREE.Clock();
 function animate() {
@@ -260,6 +439,8 @@ function animate() {
     camera.lookAt(look.x, look.y + 1.15, look.z);
   } else if (mode === 'orbit') {
     controls.update();
+  } else if (mode === 'free') {
+    updateFreeCamera(dt);
   }
   renderer.render(scene, camera);
 }

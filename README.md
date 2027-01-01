@@ -113,12 +113,30 @@ pressure." This needs its own behavior: steady upward pressure/flow at a
 point in the floor, no eruption cycle, no timed burst — closer to an
 artesian seep than Old Faithful.
 
-### Luray-style tuned-stalactite organ
-Its own feature, modeled on the real mechanism above: a set of stalactites
-tagged as "tuned" (visually distinguishable — sanded/ground, not natural),
-each wired to a solenoid + rubber-mallet striker object, triggerable
-individually (for a console/sequencer to play). Not a pipe organ, not a
-generic "musical cave" ambient track.
+### Luray-style Stalacpipe Organ chamber
+Restructured (2027-01-01 re-audit) from a row of eight "tuned stalactites"
+along the tour wall into a genuinely large **dedicated domed chamber**
+(`makeOrganChamber`, ~4.6 m radius), reached by its own short side corridor
+off the main route — matching how the real Great Stalacpipe Organ's ~37
+struck stalactites are scattered across an entire 3.5-acre room (the
+"Cathedral Room"), not lined up in a row. Each note (`makeStalacpipeOrgan`)
+hangs from its own distinct ceiling point (golden-angle spread across angle
+and radius), each wired to its own solenoid/rubber-mallet striker, each
+independently triggerable. A key press visibly strikes ONLY its own
+stalactite at its own position in the room.
+
+### Gemstone gift shop
+The entryway now has both a real exterior (stone facade, pitched roofline,
+a blank signboard, a parking lot with painted stalls and an approach path)
+and a real interior — a lobby with a ticket counter, and a gift-shop area
+modeled on real show-cave gift-shop fixtures, documented in
+[AUDIT.md](AUDIT.md) with sources: a "Windswept Tree" jewelry stand, a
+divided bulk-bin "treasure chest" table with velvet drawstring bags, wood
+shadow-box shelving for larger specimens, a stepped 6-across-by-7-row
+labeled clear-bin display, geodes shown beside polished agate slices (raw
+and tumbled together), a D&D polyhedral dice set display, and a kids'
+gem-mining sifting station. Every fixture is tagged
+`userData.placeholderFor = 'avioweave/souvenirs'` — see AUDIT.md for why.
 
 ## Sinkholes: placement decision
 
@@ -157,27 +175,40 @@ or choose **Random seed**. The demo requests 26 natural formations along a
 46 m route. The sidebar lists counts by type, excluding the eight organ notes.
 
 - **Walk the tour route** starts just beyond the shaft and loops automatically.
-  The rough rock path has chisel marks. The second half has a concrete deck
-  and two railings. The pond and the gently pulsing seep sit beside
-  the path.
+  The route genuinely curves (an S-bend in plan, not a straight diagonal). The
+  rough rock path has chisel marks. The second half has a concrete deck
+  and two railings. The pond (now a real animated mirror reflecting the
+  ceiling above it) and the gently pulsing, rippling seep sit beside the path.
 - **Orbit** resets to an exterior view. Drag to rotate and scroll to zoom.
-  The shell hides the interior from outside.
-- **Rough** and **Finished** toggle the colored spotlights in their respective
-  chambers. The base lighting stays on. The switch props move in response
-  to the sidebar buttons.
-- **Organ close-up** frames the tuned stalactites. Clicking any frequency
-  button also selects this view, moves one mallet and flashes its note.
-  Web Audio plays a short synthesized tone with a fading overtone. Choose
-  **Walk** to resume the tour.
+  The entryway now has a real exterior (facade, roofline, signboard,
+  parking/approach path) visible from outside.
+- **Rough** and **Finished** toggle the warm, grounded-color spotlights (no
+  garish neon) in their respective chambers, now with real shadow casting on
+  one fixture per chamber. The base lighting stays on. The switch props move
+  in response to the sidebar buttons.
+- **Organ chamber close-up** frames the dedicated Stalacpipe Organ room.
+  Clicking any frequency button selects this view, strikes ONLY that note's
+  own stalactite at its own position in the room, and plays a synthesized
+  rubber-mallet-on-stone tone (impact noise-burst + inharmonic decaying
+  partials, closer to a struck mineral formation than a single pure tone —
+  see AUDIT.md for the honest synthesis-realism ceiling).
+- **Free walk** is a real first-person camera: click the canvas to lock the
+  mouse, WASD/arrows to move, mouse to look around, Esc to release. Collision
+  against the cave's reported bounds (main tube, organ side-corridor, organ
+  chamber, entryway building) keeps you out of solid rock. You can walk the
+  whole route, into the organ chamber, and through the entryway/gift shop.
 
-The building and shaft mark the entrance. The demo has no playable descent,
-store interior tour, or free-walking controls.
+The entryway now has a real interior, including the gemstone gift shop —
+it's no longer just a pass-through lobby.
 
 ## Library and tests
 
 `generateCavern(seed, options)` returns a Three.js group, the individual
-features and an `update(deltaSeconds)` function for the seep and organ.
-`deckPointAt(t)` gives the path centerline for a camera, with `t` from 0 to 1.
+features, an `acrossAt(t)`/`headingAt(t)` local-frame pair (the curve's own
+tangent at each point — what makes lateral offsets track the curving route),
+a `bounds` array for collision, and an `update(deltaSeconds)` function for
+the seep, pond ripple and organ. `deckPointAt(t)` gives the path centerline
+for a camera, with `t` from 0 to 1.
 The library defaults to 22 formations. A positive count reserves one
 touch-polished stalagmite by the finished railing. Counts of five or more
 include all five natural formation types. See [src/index.js](src/index.js)

@@ -24,6 +24,17 @@ export { makeStillPond, makePressurizedSeep } from './water.js';
 
 export { makeEntryway } from './entryway.js';
 
-export { tunedStalactiteMaterial, makeOrganNote, makeStalacpipeOrgan } from './organ.js';
+export {
+  makeWindsweptTree,
+  makeTreasureChestTable,
+  makeShadowBoxShelving,
+  makeSteppedBinDisplay,
+  makeGeodeAndAgateDisplay,
+  makeDiceSetDisplay,
+  makeSiftingStation,
+  makeGiftShopInterior,
+} from './giftshop.js';
+
+export { tunedStalactiteMaterial, makeOrganNote, makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
 
 export { generateCavern } from './cavern.js';

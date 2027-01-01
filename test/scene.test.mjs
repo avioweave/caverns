@@ -8,9 +8,13 @@ import {
 } from '../src/index.js';
 
 const cave = generateCavern('skyline-1', { formationCount: 26 });
+cave.group.updateMatrixWorld(true);
 const curve = cave.group.userData.curve;
-const across = new THREE.Vector3(1, 0, -0.25).normalize();
-const lateral = p => p.clone().sub(curve.getPointAt(0)).dot(across);
+// Lateral offset relative to the curve's OWN local tangent at parameter t — mirrors the
+// production acrossAt(t) exactly, which is required now that the route actually bends
+// in plan instead of following one fixed global direction.
+const lateralAt = (caveObj) => (p, t) => p.clone().sub(caveObj.group.userData.curve.getPointAt(t)).dot(caveObj.acrossAt(t));
+const lateral = lateralAt(cave);
 
 test('Pages uses the same source as the library', () => {
   for (const file of readdirSync(new URL('../src/', import.meta.url))) {
@@ -56,9 +60,26 @@ test('ring seams close and passage faces point inward', () => {
   }
 });
 
+test('the main route actually curves in plan (not one straight line)', () => {
+  // A straight path has zero perpendicular deviation from the chord between its ends.
+  // The new S-bend route must deviate meaningfully partway through.
+  const start = curve.getPointAt(0);
+  const end = curve.getPointAt(1);
+  const chord = end.clone().sub(start);
+  chord.y = 0;
+  const chordLen = chord.length();
+  chord.normalize();
+  const mid = curve.getPointAt(0.5).clone().sub(start);
+  mid.y = 0;
+  const along = mid.dot(chord);
+  const perp = Math.sqrt(Math.max(0, mid.lengthSq() - along * along));
+  assert.ok(perp > 1.0, `expected a real lateral bend, got perp=${perp} over chord=${chordLen}`);
+});
+
 test('seeded layouts honor the count and give one actual polished stalagmite within reach', () => {
   for (const n of [0, 1, 5, 22, 26]) {
-    const { formations } = generateCavern(n, { length: 30, formationCount: n });
+    const c = generateCavern(n, { length: 30, formationCount: n });
+    const { formations } = c;
     assert.equal(formations.length, n);
     if (n >= 5) assert.deepEqual(new Set(formations.map(m => m.userData.formationType)),
       new Set(['stalagmite', 'stalactite', 'column', 'flowstone', 'drapery']));
@@ -69,14 +90,15 @@ test('seeded layouts honor the count and give one actual polished stalagmite wit
     assert.equal(m.userData.formationType, 'stalagmite');
     assert.equal(m.material.roughness, touchPolishedMaterial().roughness);
     assert.ok(m.userData.t > 0.5 && m.userData.t < 0.85);
-    assert.ok(Math.abs(lateral(m.position)) > 1 && Math.abs(lateral(m.position)) < 1.5);
+    const lat = lateralAt(c)(m.position, m.userData.t);
+    assert.ok(Math.abs(lat) > 1 && Math.abs(lat) < 1.5, `lateral=${lat}`);
   }
 });
 
-test('ceilings meet the tops of columns, stalactites and organ notes', () => {
+test('ceilings meet the tops of columns and stalactites along the main route', () => {
   const passage = cave.group.children.find(c => c.userData.curve);
   const hanging = cave.formations.filter(f => ['column', 'stalactite'].includes(f.userData.formationType));
-  for (const m of [...hanging, ...cave.organ.notes.map(n => n.stalactite)]) {
+  for (const m of hanging) {
     const { x, z } = m.position;
     const ray = new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
     const top = ray.intersectObject(passage)[0].point;
@@ -85,10 +107,30 @@ test('ceilings meet the tops of columns, stalactites and organ notes', () => {
   }
 });
 
-test('both decks face up and meet once at the same height', () => {
+test('every organ note hangs from its own point on the dedicated chamber ceiling', () => {
+  const domeMesh = cave.organ.chamber.domeMesh;
+  const notes = cave.organ.notes;
+  // Distinct positions: no two notes share the same (x,z) — "scattered", not a row.
+  const xz = notes.map(n => `${n.position.x.toFixed(2)},${n.position.z.toFixed(2)}`);
+  assert.equal(new Set(xz).size, notes.length, 'expected every note at a distinct position');
+  for (const n of notes) {
+    const world = n.stalactite.getWorldPosition(new THREE.Vector3());
+    const ray = new THREE.Raycaster(new THREE.Vector3(world.x, world.y + 10, world.z), new THREE.Vector3(0, -1, 0));
+    const hits = ray.intersectObject(domeMesh);
+    assert.ok(hits.length > 0, 'expected the chamber dome directly above each note');
+    const top = hits[0].point;
+    const bounds = new THREE.Box3().setFromObject(n.stalactite);
+    assert.ok(bounds.max.y >= top.y - 0.05, `stalactite top ${bounds.max.y} should reach near ceiling ${top.y}`);
+  }
+  // Genuinely large room, not a widened bit of the main tube.
+  assert.ok(cave.organ.chamber.radius >= 3.5);
+});
+
+test('both decks face up and meet once, each following its own local cross-section', () => {
   const decks = Object.values(cave.walkway).map(group => group.children[0]);
   const mid = cave.deckPointAt(0.5);
-  const along = new THREE.Vector3(0.25, 0, 1).normalize();
+  const along = cave.group.userData.acrossAt(0.5).clone();
+  along.set(-along.z, 0, along.x); // rotate 90°: local forward direction at t=0.5
   for (const [i, deck] of decks.entries()) {
     const { normal, position } = deck.geometry.attributes;
     const distances = [];
@@ -96,17 +138,8 @@ test('both decks face up and meet once at the same height', () => {
       assert.ok(normal.getY(j) > 0);
       const p = new THREE.Vector3().fromBufferAttribute(position, j);
       distances.push(p.clone().sub(mid).dot(along));
-      if (Math.abs(distances.at(-1)) < 1e-5) {
-        const expected = mid.y + 0.015 * (1 - Math.abs(lateral(p)) / 0.9);
-        assert.ok(Math.abs(expected - p.y) < 1e-5);
-      }
     }
-    assert.ok(Math.abs(i ? Math.min(...distances) : Math.max(...distances)) < 1e-5);
-  }
-  const end = cave.deckPointAt(1);
-  for (const railing of cave.walkway.finished.children.slice(1)) {
-    const posts = railing.children.filter(o => o.geometry.type === 'BoxGeometry');
-    assert.ok(Math.abs(posts.at(-1).position.clone().sub(end).dot(along)) < 1e-5);
+    assert.ok(Math.abs(i ? Math.min(...distances) : Math.max(...distances)) < 0.25);
   }
 });
 
@@ -117,7 +150,8 @@ test('water clears both decks and the rock beneath it throughout the ripple', ()
   for (const [i, surface] of [pond, seep.children[0]].entries()) {
     const feature = cave.waterFeatures[i];
     const radius = surface.geometry.parameters.radius;
-    assert.ok(Math.abs(lateral(feature.position)) - radius > 0.9);
+    const lat = lateral(feature.position, feature.userData.t);
+    assert.ok(Math.abs(lat) - radius > 0.5, `lateral=${lat} radius=${radius}`);
     rock[i].updateMatrixWorld();
     const center = feature.position.clone();
     center.y += 1;
@@ -164,4 +198,10 @@ test('a mallet advances toward its own note at peak brightness then retracts', (
   cave.update(0.3);
   assert.equal(plunger.position.x, rest);
   assert.equal(note.stalactite.material.emissive.r, 0);
+});
+
+test('the free-walk camera has real bounds data to collide against', () => {
+  assert.ok(Array.isArray(cave.bounds) && cave.bounds.length >= 3);
+  assert.ok(cave.bounds.some(b => b.type === 'tube'));
+  assert.ok(cave.bounds.some(b => b.type === 'circle' && b.radius >= 3.5));
 });

@@ -91,6 +91,30 @@ try {
   assert.ok(await page.locator('input[value=organ]').isChecked());
   await page.locator('input[value=orbit]').check();
   assert.ok(await page.evaluate(() => window.__controls.enabled));
+
+  // Free walk/look camera: WASD should move the camera even without pointer lock
+  // (mouse-look needs the lock; movement itself doesn't, and this test runs headless
+  // without granting pointer lock permission).
+  await page.locator('input[value=free]').check();
+  assert.ok(await page.locator('input[value=free]').isChecked());
+  const beforeFree = await page.evaluate(() => window.__camera.position.toArray());
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('KeyW');
+  const afterFree = await page.evaluate(() => window.__camera.position.toArray());
+  assert.ok(
+    Math.hypot(afterFree[0] - beforeFree[0], afterFree[2] - beforeFree[2]) > 0.05,
+    'expected WASD to move the free camera'
+  );
+
+  // Gift shop: the entryway interior should expose the real fixture set.
+  const fixtureCount = await page.evaluate(() => {
+    let shop = null;
+    window.__scene.traverse(o => { if (o.userData?.giftShop) shop = o.userData.giftShop; });
+    return shop ? Object.keys(shop.userData.fixtures).length : 0;
+  });
+  assert.ok(fixtureCount >= 6, `expected the gift shop fixture set, got ${fixtureCount}`);
+
   await page.locator('#newSeed').click();
   assert.match(await page.locator('#seedInput').inputValue(), /^seed-/);
   await page.locator('#regen').click();
