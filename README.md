@@ -193,13 +193,36 @@ or choose **Random seed**. The demo requests 26 natural formations along a
   partials, closer to a struck mineral formation than a single pure tone —
   see AUDIT.md for the honest synthesis-realism ceiling).
 - **Free walk** is a real first-person camera: click the canvas to lock the
-  mouse, WASD/arrows to move, mouse to look around, Esc to release. Collision
-  against the cave's reported bounds (main tube, organ side-corridor, organ
-  chamber, entryway building) keeps you out of solid rock. You can walk the
-  whole route, into the organ chamber, and through the entryway/gift shop.
+  mouse, WASD/arrows to move, mouse to look around, mouse wheel to speed up/
+  slow down (shown live as a ×multiplier), Esc to release. Collision against
+  the cave's reported bounds keeps you out of solid rock; in **Tour** mode
+  only the developed route (main tube, organ corridor/chamber, entryway) is
+  walkable, while **Spelunk**/**Combined** open every side branch and the
+  upper tunnel too.
+- **Visitor mode** (Tour / Spelunk / Combined): Tour keeps every side branch
+  and the upper tunnel's shaft behind a real, visible barrier prop (two
+  posts, a sagging chain, a blank closure sign) and keeps the developed
+  route's own lights on. Spelunk opens every barrier, hands you a headlamp
+  (your own light only, installed lighting off), and lets you reach the
+  off-limits galleries and the upper tunnel. Combined opens everything while
+  keeping the tour lighting on too — see AUDIT.md's "Deep rebuild" section
+  for the full real-show-cave grounding.
 
 The entryway now has a real interior, including the gemstone gift shop —
 it's no longer just a pass-through lobby.
+
+## Real branching cave network
+
+`generateCavern(seed)` builds a genuine branching passage network, not one
+fixed tube: the main route's own bend shape is seed-varied, and
+`planNetwork()` (see `src/network.js`) decides 1-3 side branches per seed
+(dead-end / second-chamber / loop-back-to-main, with round/dome/elongated
+room shapes) plus an upper-level tunnel reached through a real hole in the
+main tube's ceiling. Different seeds produce visibly different topology —
+branch count, kinds, and junction points — not just different formation
+placement on the same skeleton. See AUDIT.md for the Mammoth Cave/Luray
+grounding and the full verification record.
+
 
 ## Library and tests
 

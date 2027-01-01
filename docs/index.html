@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AvioWeave Caverns demo</title>
 <meta name="description" content="Procedural show-cave generation for three.js: passages, chambers, stalactites, stalagmites, columns, flowstone and draperies, curved walkway finish tiers, cave lighting with switches and shadows, a reflective animated pond, a dedicated Luray-style Stalacpipe Organ chamber, a gemstone gift shop, and a free walk/look camera.">
-<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }</script>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/", "@avioweave/materials/core": "./vendor/avioweave-materials/core/index.js" } }</script>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #15181c; color: #e7e9ec; display: flex; height: 100vh; }
@@ -68,6 +68,17 @@
   </fieldset>
 
   <fieldset>
+    <legend>Visitor mode</legend>
+    <label><input type="radio" name="visitMode" value="tour" checked> Tour — developed route only, barriers closed</label>
+    <label><input type="radio" name="visitMode" value="spelunk"> Spelunk — off-route only, headlamp, no path lighting</label>
+    <label><input type="radio" name="visitMode" value="combined"> Combined — tour route + off-limits galleries, both walkable</label>
+    <p class="lede" style="margin:6px 0 0;">Real show-cave barriers (a chain between two posts, per National Park Service
+      show-cave access conventions) visibly block every side passage and the upper
+      tunnel's shaft in Tour mode. Spelunk mode opens them and swaps the cave's own
+      fixtures for your headlamp only — mouse wheel speed shown below.</p>
+  </fieldset>
+
+  <fieldset>
     <legend>Light switches</legend>
     <div id="switches">—</div>
   </fieldset>
@@ -98,12 +109,13 @@
 </aside>
 <main>
   <canvas id="scene"></canvas>
-  <div id="freeHint" hidden>Click the canvas to look around. WASD/arrows to move, mouse to look, Esc to release.</div>
+  <div id="freeHint" hidden>Click the canvas to look around. WASD/arrows to move, mouse to look,
+    mouse wheel to change speed, Esc to release. Speed: <span id="freeSpeedLabel">1.0×</span></div>
 </main>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
-import { generateCavern } from './src/index.js';
+import { generateCavern, makeHeadlamp } from './src/index.js';
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -126,8 +138,16 @@ const controls = new OrbitControls(camera, canvas);
 controls.target.set(6, -4, 23);
 controls.saveState();
 
+// Spelunk-mode headlamp: a single point-of-view spotlight parented to the camera, the
+// player's own light only — real wild-cave-tour practice, no installed path lighting.
+const headlamp = makeHeadlamp({});
+headlamp.visible = false;
+camera.add(headlamp);
+scene.add(camera);
+
 let cavern = null;
 let audioCtx = null;
+let visitMode = 'tour';
 
 function resize() {
   const w = canvas.clientWidth || window.innerWidth - 320, h = canvas.clientHeight || window.innerHeight;
@@ -242,11 +262,13 @@ function stats() {
     ...Object.entries(Object.groupBy(c.formations, f => f.userData.formationType))
       .map(([kind, meshes]) => `  ${kind}: ${meshes.length}`),
     `touch-polished: ${c.formations.filter(f => f.userData.touchPolished).length}`,
-    `light fixtures: ${c.lights.length}  switches: ${c.switches.length}`,
+    `light fixtures: ${c.lights.length} (incl. ${c.heroRigs.length} 3-point hero rig(s))  switches: ${c.switches.length}`,
     `water: ${c.waterFeatures.map(w => w.userData.waterType).join(', ')} (animated ripple; still pond is a real mirror)`,
     `organ: ${c.organ.notes.length} notes scattered across a ${c.organ.chamber.radius.toFixed(1)}m dedicated chamber`,
     `walkway: rough (crude, pickaxe) + finished (concrete, railed), real S-curve route`,
     `gift shop: ${Object.keys(c.entryway.userData.giftShop.userData.fixtures).length} real-fixture types (windswept tree, treasure-chest bins, shadow-box shelving, stepped bins, geodes+agate, dice, sifting station)`,
+    `network: ${c.branches.length} branch(es) — ${c.networkPlan.branches.map(b => b.kind).join(', ')}; upper tunnel @ t=${c.networkPlan.upperTunnel.t.toFixed(2)} (${c.upperTunnel.formations.length} formations)`,
+    `visitor mode: ${c.getMode()} — ${c.gates.length} barrier gate(s), ${c.gates.filter(g => g.open).length} open`,
   ].join('\n');
 }
 
@@ -261,6 +283,8 @@ function build(seed) {
   cavern = generateCavern(seed, { length: 46, formationCount: 26 });
   scene.add(cavern.group);
   cavern.group.updateMatrixWorld(true);
+  cavern.setMode(visitMode);
+  window.__cavern = cavern;
   walkT = 0.08;
   freePos.copy(cavern.deckPointAt(0.1));
   freePos.y += 1.6;
@@ -270,6 +294,16 @@ function build(seed) {
   buildSwitchUI();
   buildOrganUI();
 }
+
+document.querySelectorAll('input[name=visitMode]').forEach(r => {
+  r.addEventListener('change', () => {
+    visitMode = r.value;
+    if (cavern) cavern.setMode(visitMode);
+    headlamp.visible = mode === 'free' && visitMode === 'spelunk';
+    document.getElementById('stats').textContent = stats();
+  });
+});
+
 
 document.getElementById('regen').addEventListener('click', () => build(document.getElementById('seedInput').value || 'default'));
 document.getElementById('newSeed').addEventListener('click', () => {
@@ -287,12 +321,28 @@ let mode = 'walk';
 // chamber circle) so the player can't walk through cave walls.
 const freePos = new THREE.Vector3(0, 1.6, 0);
 let freeYaw = 0, freePitch = 0;
+let freeSpeedMul = 1.0; // mouse-wheel adjustable, clamped below
 const freeKeys = new Set();
 const freeHint = document.getElementById('freeHint');
+const freeSpeedLabel = document.getElementById('freeSpeedLabel');
+
+function updateFreeSpeedLabel() {
+  if (freeSpeedLabel) freeSpeedLabel.textContent = `${freeSpeedMul.toFixed(1)}×`;
+}
 
 canvas.addEventListener('click', () => {
   if (mode === 'free') canvas.requestPointerLock?.();
 });
+// Mouse wheel: wheel up (negative deltaY) = faster, wheel down = slower. Standard
+// FPS/editor convention, clamped to a sane range, shown in the free-walk hint so it's
+// discoverable rather than a hidden key combo.
+canvas.addEventListener('wheel', (e) => {
+  if (mode !== 'free') return;
+  e.preventDefault();
+  const step = Math.sign(-e.deltaY) * 0.12;
+  freeSpeedMul = THREE.MathUtils.clamp(freeSpeedMul * (1 + step), 0.3, 4.0);
+  updateFreeSpeedLabel();
+}, { passive: false });
 document.addEventListener('pointerlockchange', () => {
   freeHint.hidden = !(mode === 'free' && document.pointerLockElement === canvas);
 });
@@ -311,8 +361,10 @@ window.addEventListener('keyup', (e) => freeKeys.delete(e.code));
 function resolveCollision(pos) {
   // Each bound volume reports whether pos is inside it, and if not, the nearest point
   // on its surface. The player is valid if inside ANY volume; otherwise snap to the
-  // closest volume's edge (a simple but effective multi-room collision scheme).
-  const bounds = cavern.bounds;
+  // closest volume's edge. In TOUR mode, bounds flagged tourAccessible:false (every
+  // branch, the upper tunnel, its shaft) are excluded entirely — the same gating the
+  // visible barrier props represent, enforced as real collision too.
+  const bounds = cavern.bounds.filter(b => visitMode !== 'tour' || b.tourAccessible !== false);
   let best = null;
   for (const b of bounds) {
     if (b.type === 'tube') {
@@ -384,7 +436,7 @@ function resolveCollision(pos) {
 function updateFreeCamera(dt) {
   camera.rotation.order = 'YXZ';
   camera.rotation.set(freePitch, freeYaw, 0);
-  const speed = (freeKeys.has('ShiftLeft') ? 6.5 : 3.2);
+  const speed = (freeKeys.has('ShiftLeft') ? 6.5 : 3.2) * freeSpeedMul;
   const forward = new THREE.Vector3(Math.sin(freeYaw), 0, Math.cos(freeYaw));
   const right = new THREE.Vector3(forward.z, 0, -forward.x);
   const move = new THREE.Vector3();
@@ -417,19 +469,21 @@ function setCamera(next) {
   } else if (mode === 'free') {
     camera.rotation.order = 'YXZ';
   }
+  headlamp.visible = mode === 'free' && visitMode === 'spelunk';
 }
 document.querySelectorAll('input[name=cam]').forEach(r => {
   r.addEventListener('change', () => setCamera(r.value));
 });
 
 resize();
+updateFreeSpeedLabel();
 build(document.getElementById('seedInput').value);
 
 // debug handles for manual camera positioning during QA — harmless in production
 window.__camera = camera;
 window.__controls = controls;
 window.__scene = scene;
-window.__free = { pos: freePos, setYawPitch: (y, p) => { freeYaw = y; freePitch = p; } };
+window.__free = { pos: freePos, setYawPitch: (y, p) => { freeYaw = y; freePitch = p; }, getSpeedMul: () => freeSpeedMul };
 window.THREE = THREE;
 
 const clock = new THREE.Clock();

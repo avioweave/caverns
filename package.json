@@ -21,6 +21,9 @@
     "playwright-core": "^1.65.1",
     "three": "^0.170.0"
   },
+  "dependencies": {
+    "@avioweave/materials": "github:avioweave/materials#7ef952788f0f131263fb607201a747b5ba4d1f07"
+  },
   "keywords": ["avioweave", "three", "threejs", "procedural", "cave", "cavern", "karst"],
   "author": "Lewis Moten",
   "license": "MIT",

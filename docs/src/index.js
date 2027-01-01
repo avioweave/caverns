@@ -12,17 +12,23 @@ export {
   makeColumn,
   makeFlowstone,
   makeDrapery,
+  makeSodaStraw,
+  makeCoralloid,
 } from './formations.js';
 
 export { buildPassageGeometry, defaultPassageRadiusFn, passageWallMaterial, makePassage } from './passage.js';
 
 export { buildWalkwayRibbon, buildRailing, makeConcreteWalkway, makeRoughWalkway } from './walkway.js';
 
-export { makeCaveLight, makeLightSwitch, wireSwitchToFixtures } from './lighting.js';
+export { makeCaveLight, makeLightSwitch, wireSwitchToFixtures, makeHeroLightRig, makeHeadlamp } from './lighting.js';
 
 export { makeStillPond, makePressurizedSeep } from './water.js';
 
 export { makeEntryway } from './entryway.js';
+
+export { makeBarrierGate } from './barrier.js';
+
+export { planNetwork, buildBranch, buildUpperTunnel } from './network.js';
 
 export {
   makeWindsweptTree,

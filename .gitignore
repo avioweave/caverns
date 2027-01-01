@@ -2,3 +2,5 @@ dist/
 .DS_Store
 *.log
 node_modules/
+test/*.png
+test/out/

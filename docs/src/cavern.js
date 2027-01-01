@@ -3,44 +3,43 @@ import { mulberry32, hashSeed, mixSeed, randRange, randPick } from './rng.js';
 import { makePassage, defaultPassageRadiusFn } from './passage.js';
 import { makeStalactite, makeStalagmite, makeColumn, makeFlowstone, makeDrapery } from './formations.js';
 import { makeConcreteWalkway, makeRoughWalkway, buildWalkwayRibbon, buildRailing } from './walkway.js';
-import { makeCaveLight, wireSwitchToFixtures } from './lighting.js';
+import { makeCaveLight, wireSwitchToFixtures, makeHeroLightRig } from './lighting.js';
 import { makeStillPond, makePressurizedSeep } from './water.js';
 import { makeEntryway } from './entryway.js';
 import { makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
+import { planNetwork, buildBranch, buildUpperTunnel } from './network.js';
+import { makeBarrierGate } from './barrier.js';
 
 // Top-level assembler: generateCavern(seed, opts) wires every piece above into one
 // THREE.Group plus a metadata object the demo (or any host) can use to drive the UI
-// (switch list, light list, organ notes) without reaching into scene internals.
+// (switch list, light list, organ notes, mode system) without reaching into scene
+// internals.
 //
-// Layout judgment call (not specified verbatim by the README, decided here): the
-// entryway's descent shaft drops into the FIRST chamber, which is the original rough-
-// exploration section (crude walkway, pickaxe marks, no railing) — the show-cave tour
-// then continues into the SECOND, larger chamber on the finished concrete-and-railing
-// path, matching how real show caves like Skyline/Luray open a rough original find into
-// a developed tourist route. One stalagmite near the walkway in the finished chamber is
-// marked touch-polished (the tour-guide-callout formation).
+// Third-pass rebuild (this pass, Lewis's second detailed review): the earlier S-curve
+// skeleton only randomized WHERE formations sat on one fixed tube+one fixed chamber.
+// This pass adds a REAL branching network (see network.js): `planNetwork(rand, ...)`
+// decides, per seed, how many side passages branch off the main route (1-3), whether
+// each one dead-ends, opens into its own second chamber (round/dome/elongated), or
+// loops back into the main route further along, plus where a genuinely separate
+// upper-level tunnel sits, reached through a real hole punched in the main tube's
+// ceiling (passage.js `skylights`) so "a tunnel near the ceiling with stalactites up
+// there and lighting" is real explorable/visible geometry, not a painted detail. A
+// tour/spelunk/combined mode system (setMode()) gates every non-main passage behind a
+// real visible barrier prop (barrier.js) and swaps which bounds are walkable.
 //
-// Re-audit change (this pass): the main route now genuinely curves in plan (an S-bend,
-// not one straight diagonal), and every lateral/heading calculation below uses the
-// curve's OWN local tangent at each point (acrossAt/headingAt) instead of one fixed
-// global direction — the old code computed a single `across` vector from the path's net
-// direction and reused it everywhere, which is why the route still read as straight
-// even though the floor height dipped. The organ is also fully restructured: it used to
-// be eight "tuned stalactites" standing in a row against one wall of the tour chamber,
-// architecturally wrong against the real Great Stalacpipe Organ (Luray), whose ~37
-// struck stalactites are scattered across an entire dedicated 3.5-acre room. It now
-// lives in its own large domed chamber (makeOrganChamber), reached by a short side
-// corridor off the main route, with every note hanging from its own distinct point
-// across that chamber's ceiling.
+// Layout judgment call (kept from the prior pass): the entryway's descent shaft drops
+// into the FIRST chamber (rough exploration, no railing); the show-cave tour continues
+// into the SECOND, larger finished chamber. The organ is reached by its own developed
+// side corridor and stays TOUR-accessible (it's a marquee feature, not an off-limits
+// gallery) — the NEW branches/upper tunnel from this pass are the off-limits
+// "spelunking areas" Lewis asked for.
 
 /**
  * @param {number|string} seed
  * @param {object} [opts]
  * @param {number} [opts.length=46] total passage length, metres
  * @param {number} [opts.formationCount=22] number of natural formations
- * @returns {{deckPointAt: (t:number)=>THREE.Vector3, group: THREE.Group, switches: object[], lights: object[], organ: object,
- *   formations: THREE.Mesh[], walkway: {rough: THREE.Group, finished: THREE.Group},
- *   waterFeatures: THREE.Object3D[], entryway: THREE.Group, bounds: object[], update: (dt:number)=>void}}
+ * @returns {object} see README for the full returned shape
  */
 export function generateCavern(seed, opts = {}) {
   const baseSeed = hashSeed(seed);
@@ -53,29 +52,35 @@ export function generateCavern(seed, opts = {}) {
   group.add(entryway);
   const descent = entryway.userData.descentPoint.clone();
 
-  // --- passage centerline: a real S-curve in plan, not a straight diagonal -------
+  // --- passage centerline: a real, per-seed-varied S-curve in plan -------------
+  // (freq1/freq2/ampJitter/vBendFreq all draw from the seed, so different seeds
+  // genuinely change the MAIN route's own shape, not just where branches hang off it)
+  const bendRand = mulberry32(mixSeed(baseSeed, 'mainbend'));
+  const freq1 = randRange(bendRand, 1.0, 1.35);
+  const freq2 = randRange(bendRand, 1.75, 2.15);
+  const freqMix = randRange(bendRand, 0.68, 0.85);
+  const vFreq = randRange(bendRand, 1.0, 1.3);
   const pathPoints = [];
-  const waypointCount = 11;
-  const bendAmplitude = Math.min(5.5, length * 0.14);
+  const waypointCount = 13;
+  const bendAmplitude = Math.min(5.5, length * 0.13);
   for (let i = 0; i < waypointCount; i++) {
     const t = i / (waypointCount - 1);
-    const bend = Math.sin(t * Math.PI * 1.35) * bendAmplitude * (1 - Math.exp(-t * 6));
+    const ease = 1 - Math.exp(-t * 6);
+    const bend = (Math.sin(t * Math.PI * freq1) * freqMix + Math.sin(t * Math.PI * freq2 + 1.2) * (1 - freqMix)) * bendAmplitude * ease;
+    const vbend = Math.sin(t * Math.PI * vFreq + 2.1) * (length * 0.018);
     const x = descent.x + t * length * 0.12 + bend;
     const z = descent.z + t * length;
-    const y = descent.y - t * 3.2 - Math.sin(t * Math.PI) * 1.1; // gentle descent, slight dip mid-cave
+    const y = descent.y - t * 3.2 - Math.sin(t * Math.PI) * 1.1 + vbend;
     pathPoints.push(new THREE.Vector3(x, y, z));
   }
 
-  const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
+  // Build the centerline curve once (cheaply, same construction buildPassageGeometry
+  // uses) so branch/upper-tunnel planning can query it BEFORE the final main passage
+  // mesh is built — the final mesh needs to know the upper tunnel's oculus position so
+  // it can punch a real hole there.
+  const curve = new THREE.CatmullRomCurve3(pathPoints, false, 'catmullrom', 0.5);
   const floorDepth = 1.85;
-  const passage = makePassage(passageRand, pathPoints, { floorDepth, radialSegments: 32 });
-  passage.userData.radiusFn = defaultPassageRadiusFn;
-  group.add(passage);
-  const curve = passage.userData.curve;
 
-  // Local frame at parametric position t, derived from the curve's OWN tangent there
-  // (replaces the old single global `across`/`heading` computed once from net
-  // direction) — this is what actually makes lateral offsets track a curving route.
   const UP = new THREE.Vector3(0, 1, 0);
   function tangentXZAt(t) {
     const tan = curve.getTangentAt(t);
@@ -90,14 +95,6 @@ export function generateCavern(seed, opts = {}) {
     const f = tangentXZAt(t);
     return Math.atan2(f.x, f.z);
   }
-
-  const ray = new THREE.Raycaster();
-  function ceilingAt(base) {
-    ray.set(base.clone().addScaledVector(UP, 1), UP);
-    return ray.intersectObject(passage, false)[0].point;
-  }
-
-  const walkwayRand = mulberry32(mixSeed(baseSeed, 'walkway'));
   function floorPointAt(t, lateral = 0) {
     const point = curve.getPointAt(t).addScaledVector(acrossAt(t), lateral);
     point.y -= floorDepth;
@@ -108,6 +105,32 @@ export function generateCavern(seed, opts = {}) {
     p.y += 0.11;
     return p;
   }
+
+  // --- network plan: branches + upper tunnel, decided by the seed --------------
+  const networkRand = mulberry32(mixSeed(baseSeed, 'network'));
+  const organBranchT = 0.74; // reserved: the organ's own side corridor (see below)
+  const netPlan = planNetwork(networkRand, { reservedT: [organBranchT] });
+
+  const mainHelpers = { floorPointAt, acrossAt, headingAt, tangentXZAt, curve, floorDepth };
+  const upperTunnelRand = mulberry32(mixSeed(baseSeed, 'upperTunnel'));
+  const upperTunnel = buildUpperTunnel(upperTunnelRand, netPlan.upperTunnel, mainHelpers);
+
+  // --- main passage mesh, NOW built with the upper tunnel's real ceiling hole --
+  const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
+  const passage = makePassage(passageRand, pathPoints, {
+    floorDepth, radialSegments: 32, skylights: [upperTunnel.skylight],
+  });
+  passage.userData.radiusFn = defaultPassageRadiusFn;
+  group.add(passage);
+
+  function ceilingAt(base) {
+    const ray = new THREE.Raycaster();
+    ray.set(base.clone().addScaledVector(UP, 1), UP);
+    const hits = ray.intersectObject(passage, false);
+    return hits[0] ? hits[0].point : base.clone().setY(base.y + 2.2);
+  }
+
+  const walkwayRand = mulberry32(mixSeed(baseSeed, 'walkway'));
   const roughPts = Array.from({ length: 49 }, (_, i) => deckPointAt(i / 96));
   const finishedPts = Array.from({ length: 25 }, (_, i) => deckPointAt(0.5 + i / 48));
   const finishedWidth = 1.8;
@@ -157,7 +180,7 @@ export function generateCavern(seed, opts = {}) {
     } else if (kind === 'drapery') {
       const origin = floorPointAt(t, side * 1.4);
       mesh = makeDrapery(rand, {
-        width: 2.2, height: randRange(rand, 1.8, 2.5),
+        width: 2.2, height: randRange(rand, 1.8, 2.5), banded: i % 2 === 0,
         ceilingY: (x, z) => ceilingAt(origin.clone().addScaledVector(across, x).addScaledVector(forward, z)).y - origin.y,
       });
       mesh.rotation.y = heading;
@@ -193,15 +216,12 @@ export function generateCavern(seed, opts = {}) {
   const waterFeatures = [pond, seep];
   pond.userData.t = 0.28;
   seep.userData.t = 0.74;
-  // Level water on low rock shelves. The bases extend into the sloping floor.
   for (const [feature, t, lateral, radius] of [
     [pond, 0.28, -2.5, pond.geometry.parameters.radius],
     [seep, 0.74, 2, 0.72],
   ]) {
     const pos = floorPointAt(t, lateral);
     pos.y += 0.06 + 8 * radius / length;
-    // The rim intersects the edge of the disk at an angle, hiding its
-    // underside without putting another flat face at the water level.
     const profile = [
       new THREE.Vector2(0, -0.05),
       new THREE.Vector2(radius - 0.08, -0.05),
@@ -216,8 +236,11 @@ export function generateCavern(seed, opts = {}) {
   }
 
   // Select and wire highlights within each chamber, independently of creation order.
+  // Two of the six now get a full 3-point "hero" rig (key/fill/rim) instead of a flat
+  // single spot, per real show-cave lighting-design practice (see AUDIT.md).
   const lightRand = mulberry32(mixSeed(baseSeed, 'lighting'));
   const lights = [];
+  const heroRigs = [];
   const switches = [];
   for (const [index, center] of [0.28, 0.72].entries()) {
     const highlights = formations.filter(f => Math.floor(f.userData.t * 2) === index).slice(0, 3);
@@ -230,9 +253,22 @@ export function generateCavern(seed, opts = {}) {
       const fixtureT = THREE.MathUtils.clamp(t + offset, 0, 1);
       const fixturePos = floorPointAt(fixtureT, side * 1.04);
       fixturePos.y += 0.05;
-      // Only the first fixture per chamber casts a real shadow — every accent light
-      // casting shadows at once is prohibitively expensive on software rendering.
-      const fixture = makeCaveLight(lightRand, fixturePos, target, { intensity: 24, castShadow: hi === 0 });
+      if (hi === 0) {
+        // Hero formation: real 3-point rig, aimed from the walkway toward the formation.
+        const approach = target.clone().sub(deckPointAt(t));
+        const rig = makeHeroLightRig(target, approach, {});
+        group.add(rig.group);
+        heroRigs.push(rig);
+        rig.group.userData.t = t;
+        return {
+          group: rig.group,
+          light: rig.key,
+          color: 0xffb877,
+          get isOn() { return rig.isOn; },
+          setOn: rig.setOn,
+        };
+      }
+      const fixture = makeCaveLight(lightRand, fixturePos, target, { intensity: 24, castShadow: false });
       fixture.group.userData.t = formation.userData.t;
       group.add(fixture.group);
       return fixture;
@@ -250,11 +286,10 @@ export function generateCavern(seed, opts = {}) {
     switches.push(sw);
   }
 
-  // --- organ chamber: a dedicated large room off a short side corridor, not a row of
-  // stalactites along the main route (see module-top comment for why). ---------------
+  // --- organ chamber: dedicated large room, short side corridor, TOUR-accessible ---
   const organRand = mulberry32(mixSeed(baseSeed, 'organ'));
-  const branchT = 0.74;
-  const branchSide = -1; // opposite the pressurized seep, which sits on +1 at this t
+  const branchT = organBranchT;
+  const branchSide = -1;
   const mainRadiusAtBranch = defaultPassageRadiusFn(branchT);
   const branchMouth = floorPointAt(branchT, branchSide * (mainRadiusAtBranch * 0.85));
   const branchAcross = acrossAt(branchT);
@@ -269,7 +304,6 @@ export function generateCavern(seed, opts = {}) {
   chamber.group.position.y -= 0.05;
   group.add(chamber.group);
 
-  // Simple rectangular connecting corridor (box tunnel, viewed from inside).
   const corridorMat = new THREE.MeshStandardMaterial({ color: 0x554d46, roughness: 0.97, side: THREE.BackSide });
   const corridor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, corridorLen + chamberRadius * 0.3), corridorMat);
   const corridorMid = branchMouth.clone().addScaledVector(branchAcross, branchSide * (corridorLen / 2 + chamberRadius * 0.15));
@@ -279,8 +313,6 @@ export function generateCavern(seed, opts = {}) {
   corridor.receiveShadow = true;
   group.add(corridor);
 
-  // A short concrete spur walkway into the chamber, so the tour route (and the free
-  // walk camera) can actually reach the organ room on foot.
   const spurPts = [0, 0.5, 1].map(u => {
     const p = branchMouth.clone().addScaledVector(branchAcross, branchSide * u * (corridorLen + chamberRadius * 0.4));
     p.y = branchMouth.y + 0.02;
@@ -294,33 +326,77 @@ export function generateCavern(seed, opts = {}) {
   group.add(organ.group);
   organ.listenPoint = chamber.group.position.clone().add(chamber.group.userData.listenPoint);
 
+  // --- branches: real topology variety per seed ---------------------------------
+  const branches = netPlan.branches.map((plan, i) => {
+    const branchRand = mulberry32(plan.seed >>> 0 || mixSeed(baseSeed, `branch${i}`));
+    const built = buildBranch(branchRand, plan, mainHelpers);
+    group.add(built.group);
+    return built;
+  });
+
+  // --- upper tunnel: add its built group now that the main passage has the hole ---
+  group.add(upperTunnel.group);
+  // A small horizontal grate/gate at the shaft's base — same visible-barrier prop as a
+  // branch mouth, laid flat to read as "a grate over the climb", gating tour access.
+  const shaftGate = makeBarrierGate({ width: 1.3, height: 0.7 });
+  shaftGate.position.copy(upperTunnel.shaftBottom);
+  shaftGate.position.y -= 0.05;
+  shaftGate.rotation.x = -Math.PI / 2;
+  shaftGate.userData.barrier.setOpen(false);
+  group.add(shaftGate);
+
   group.userData.descentPoint = descent;
   group.userData.curve = curve;
   group.userData.acrossAt = acrossAt;
   group.userData.headingAt = headingAt;
 
-  // Collision/bounds list for the free-walk camera (and anything else that needs to
-  // know "am I inside navigable space"): the main tube (curve + radius profile,
-  // sampled), the side corridor (a line segment with a fixed half-width), and the
-  // organ chamber (a circle). Kept simple and serializable on purpose.
+  // Collision/bounds list for the free-walk camera: main tube, organ corridor/chamber
+  // (both TOUR-accessible), entryway building (TOUR-accessible), every branch tube and
+  // the upper tunnel + its shaft (all `tourAccessible: false` — gated by a barrier).
   const bounds = [
-    { type: 'tube', curve, radiusFn: defaultPassageRadiusFn, floorDepth },
+    { type: 'tube', curve, radiusFn: defaultPassageRadiusFn, floorDepth, tourAccessible: true, label: 'main' },
     {
       type: 'segment',
       a: branchMouth.clone(),
       b: branchMouth.clone().addScaledVector(branchAcross, branchSide * (corridorLen + chamberRadius * 0.4)),
       radius: 1.4,
+      tourAccessible: true,
+      label: 'organ-corridor',
     },
-    { type: 'circle', center: chamber.group.position.clone(), radius: chamberRadius - 0.3 },
-    // The entryway building (exterior approach + interior + gift shop) is also real
-    // navigable space for the free-walk camera, not just the underground route.
+    { type: 'circle', center: chamber.group.position.clone(), radius: chamberRadius - 0.3, tourAccessible: true, label: 'organ-chamber' },
     {
       type: 'box',
       min: new THREE.Vector3(-entryway.userData.footprint.width / 2 + 0.3, 0, -entryway.userData.footprint.depth / 2 + 0.3),
       max: new THREE.Vector3(entryway.userData.footprint.width / 2 - 0.3, entryway.userData.footprint.height, entryway.userData.footprint.depth * 2.4),
       floorY: 0,
+      tourAccessible: true,
+      label: 'entryway',
     },
+    ...branches.map(b => b.bound),
+    upperTunnel.bound,
+    upperTunnel.shaftBound,
   ];
+
+  const gates = [...branches.map(b => b.gate), shaftGate.userData.barrier];
+
+  // --- mode system: tour / spelunk / combined ------------------------------------
+  // TOUR: only tourAccessible bounds are walkable; gates closed; cave-light fixtures
+  //   on (warm "natural" ambient state per README/AUDIT); hero rigs on.
+  // SPELUNK: every bound is walkable; gates open; the DEVELOPED route's own fixtures
+  //   and hero rigs switch OFF (the headlamp — added by the host demo, parented to the
+  //   camera — becomes the only light, matching real wild-cave-tour practice).
+  // COMBINED: every bound is walkable; gates open; fixtures stay ON (you get both the
+  //   managed tour lighting AND access to the off-limits galleries at once).
+  let mode = 'tour';
+  function setMode(next) {
+    mode = next;
+    const open = next !== 'tour';
+    for (const gate of gates) gate.setOpen(open);
+    const fixturesOn = next !== 'spelunk';
+    for (const f of lights) f.setOn(fixturesOn);
+    for (const rig of heroRigs) rig.setOn(fixturesOn);
+  }
+  setMode('tour');
 
   let elapsed = 0;
   return {
@@ -330,12 +406,19 @@ export function generateCavern(seed, opts = {}) {
     headingAt,
     switches,
     lights,
+    heroRigs,
     organ,
     formations,
     walkway: { rough: roughWalkway, finished: finishedWalkway },
     waterFeatures,
     entryway,
     bounds,
+    branches,
+    upperTunnel,
+    gates,
+    networkPlan: netPlan,
+    getMode: () => mode,
+    setMode,
     update(dt) {
       elapsed += dt;
       organ.update(dt);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { patchMaterial, HASH_GLSL, NOISE_GLSL, glsl } from '@avioweave/materials/core';
 
 // Cave passage / chamber shell: a tunnel mesh built by ring-stacking cross-sections
 // along a centerline curve, same technique as formations.js but following a 3D path
@@ -31,6 +32,7 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
     radialSegments = 16,
     floorDepth,
     bumpiness = 0.28,
+    skylights = [],
   } = opts;
 
   if (!pathPoints || pathPoints.length < 2) {
@@ -84,8 +86,26 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
   }
 
   const ringVerts = radialSegments + 1;
+  // Real "oculus" openings in the ceiling: an upper passage's own lighting/formations
+  // become genuinely visible looking up through one of these, not painted on. A quad
+  // inside a skylight window (both its along-tube position and its ring angle near the
+  // window's center) is simply never triangulated — an actual hole in the mesh, which
+  // is what lets the shaft/upper-tunnel geometry behind it show through.
+  function inSkylight(tQuad, thetaQuad) {
+    for (const sk of skylights) {
+      if (tQuad < sk.t0 || tQuad > sk.t1) continue;
+      const center = sk.angleCenter ?? Math.PI / 2;
+      let d = Math.abs(thetaQuad - center);
+      d = Math.min(d, Math.PI * 2 - d);
+      if (d <= (sk.angleHalfWidth ?? 0.5)) return true;
+    }
+    return false;
+  }
   for (let i = 0; i < tubularSegments; i++) {
+    const tQuad = (i + 0.5) / tubularSegments;
     for (let seg = 0; seg < radialSegments; seg++) {
+      const thetaQuad = ((seg + 0.5) / radialSegments) * Math.PI * 2;
+      if (inSkylight(tQuad, thetaQuad)) continue;
       const a = i * ringVerts + seg;
       const b = a + 1;
       const c = a + ringVerts;
@@ -114,13 +134,62 @@ export function defaultPassageRadiusFn(t) {
   return base + chamberA + chamberB + narrow;
 }
 
-export function passageWallMaterial() {
-  return new THREE.MeshStandardMaterial({
-    color: 0x5f564c,
-    roughness: 0.98,
-    metalness: 0.0,
+// Real limestone show-cave walls are NOT one flat color (NPS cave-geology guides):
+// wet/actively-seeping zones read darker grey and glossy/damp; dry weathered zones
+// read white-to-beige and porous/"spongy". Build that as a genuine noise-driven blend
+// using @avioweave/materials' own shared GLSL chunks (HASH_GLSL/NOISE_GLSL) patched
+// onto a real MeshStandardMaterial via patchMaterial — not a hand-rolled onBeforeCompile
+// and not a flat MeshBasicMaterial/MeshLambertMaterial.
+const DRY_ROCK = [0xcabfa0, 0.88, 0.04]; // color, roughness, metalness: porous, chalky, matte
+const WET_ROCK = [0x4d5456, 0.18, 0.05]; // color, roughness, metalness: darker grey-green, glossy/damp
+
+export function passageWallMaterial(opts = {}) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: DRY_ROCK[0],
+    roughness: DRY_ROCK[1],
+    metalness: DRY_ROCK[2],
     side: THREE.DoubleSide,
   });
+  const dampBias = opts.dampBias ?? 0.0; // floor-proximity gets more wet weight; see cavern.js
+  patchMaterial(mat, {
+    key: 'cavewall-wet-dry',
+    uniforms: {
+      awDryColor: { value: new THREE.Color(DRY_ROCK[0]) },
+      awWetColor: { value: new THREE.Color(WET_ROCK[0]) },
+      awDampBias: { value: dampBias },
+    },
+    vertexPars: /* glsl */ `varying vec3 awWorldPos;`,
+    vertex: {
+      '#include <begin_vertex>': `awWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`,
+    },
+    fragmentPars: glsl(NOISE_GLSL) + /* glsl */ `
+      uniform vec3 awDryColor;
+      uniform vec3 awWetColor;
+      uniform float awDampBias;
+      varying vec3 awWorldPos;
+    `,
+    fragment: {
+      // Patch diffuseColor (before lighting) so roughness below can read the same
+      // wetness factor consistently.
+      map_fragment: {
+        after: /* glsl */ `
+          float awPatchFreq = awFbm2(awWorldPos.xz * 0.35 + awWorldPos.y * 0.12, 4);
+          float awDripPool = smoothstep(0.55, 1.0, awFbm2(awWorldPos.xy * 0.9 - awWorldPos.z * 0.4, 3));
+          float awWetness = clamp(awPatchFreq * 0.65 + awDripPool * 0.55 + awDampBias, 0.0, 1.0);
+          diffuseColor.rgb = mix(awDryColor, awWetColor, awWetness);
+        `,
+      },
+      roughnessmap_fragment: {
+        after: /* glsl */ `
+          float awWetR = clamp(awFbm2(awWorldPos.xz * 0.35 + awWorldPos.y * 0.12, 4) * 0.65
+            + smoothstep(0.55, 1.0, awFbm2(awWorldPos.xy * 0.9 - awWorldPos.z * 0.4, 3)) * 0.55 + awDampBias, 0.0, 1.0);
+          roughnessFactor = mix(${DRY_ROCK[1].toFixed(3)}, ${WET_ROCK[1].toFixed(3)}, awWetR);
+        `,
+      },
+    },
+  });
+  mat.userData.dampBias = dampBias;
+  return mat;
 }
 
 /**

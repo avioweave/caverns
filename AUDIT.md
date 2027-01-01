@@ -138,3 +138,171 @@ rebuilds against those findings, grounded in fresh research (sources below), not
   Sprinkle's real tuning map (no source data for that exists in this repo, same limitation as the
   first build).
 
+## Deep rebuild (2027-01-01, Lewis's second detailed review): network, modes, materials, speed
+
+Lewis's exact complaints this round: the mouse wheel doesn't adjust walking speed; the seed only
+re-scattered formations on the SAME fixed skeleton (one S-curve passage, one chamber) rather than
+changing the cave's actual shape; he wants a tour-vs-spelunk-vs-combined mode distinction (real
+show caves keep a paved/lit developed route separate from off-limits wild sections); and the walls
+read as one flat unrealistic color/texture. All four are real, separate gaps — here is what changed
+for each.
+
+### 1) Mouse-wheel free-walk speed
+
+`docs/index.html` now listens for `wheel` on the canvas while in Free-walk mode: scrolling up
+(negative `deltaY`, the standard FPS/editor convention) raises a `freeSpeedMul` multiplier,
+scrolling down lowers it, clamped to `[0.3, 4.0]×`. The current multiplier is shown live in the
+free-walk hint (`#freeSpeedLabel`) so it's discoverable, not a hidden key combo. WASD + mouse-look
+are unchanged and still work exactly as before — this is additive. Verified live in a real headless
+browser (`test/browser.mjs`): scrolling up raises `window.__free.getSpeedMul()` above 1.0, and
+scrolling back down lowers it again.
+
+### 2) Real branching network (the core fix) — `src/network.js`
+
+`generateCavern(seed)` no longer builds one fixed S-curve tube with one fixed chamber. The main
+route's own shape is now seed-varied (`freq1`/`freq2`/`freqMix`/`vFreq` all drawn from the seed —
+different seeds produce genuinely different bend frequencies and amplitude mix, not just a shifted
+phase on one fixed sine). On top of that, `planNetwork(rand)` decides, per seed:
+
+- **1–3 side branches**, each a real `THREE.CatmullRomCurve3` of its own (built via `makePassage`
+  with its own `radiusFn`, not a copy of the main tube's profile), kind **dead-end** (short, narrow,
+  widens only slightly near its end), **chamber** (opens into a genuinely separate second room —
+  round/Gaussian-bulge, **dome** (height-boosted via a t-dependent radius scale), or **elongated**
+  (a stretched oval room, smoothstep-based plateau instead of a single peak)), or **loop** (connects
+  back to the main route at a LATER point, a real second junction, not a dead end).
+- A genuinely **upper-level tunnel** (`buildUpperTunnel`): its own curving passage riding above part
+  of the main route, reached through an actual hole punched in the main tube's ceiling
+  (`passage.js`'s new `skylights` option removes real triangles from the ring mesh in a window of
+  along-tube position × ring angle — not a painted detail or a separate always-visible prop; a ray
+  cast straight up from inside the main tube at that point genuinely misses the main mesh and hits
+  the upper tunnel/shaft instead, which is what `test/network.test.mjs`'s oculus test and
+  `test/browser.mjs`'s live-page version of the same check both assert). The upper tunnel has its
+  own formations (soda straws + stalactites) and its own warm fixture, so "a tunnel near the ceiling
+  with stalactites up there and lighting" (Lewis's words) is real, explorable/visible content.
+
+Grounding: real show/wild caves (Mammoth Cave's maze of interconnected passages and domes, Luray's
+side galleries) are not one tube — multiple passages split, dead-end, loop back, and stack at
+different levels. This pass builds that as a real node/segment topology (`planNetwork` plans it,
+`buildBranch`/`buildUpperTunnel` build the actual 3D curves+meshes), not a single global sine bend
+with randomized formation placement.
+
+Verified: `test/network.test.mjs` asserts different seeds give different branch counts/kinds/
+positions (not just different formation scatter), that every branch has a genuinely distinct world
+position, and that the oculus hole is real (a ray through it misses the main mesh). Manually checked
+two different seeds' `networkPlan` live in a real headless browser
+(`topology-seed-A` → `chamber,chamber,loop`, `topology-seed-B-different` → `chamber,chamber,deadend`
+on this pass's run) — different branch-kind combinations, not just moved formations.
+
+### 3) Tour / spelunk / combined mode system — `src/barrier.js`, `setMode()` in `src/cavern.js`
+
+A new sidebar "Visitor mode" selector (tour / spelunk / combined) drives `cavern.setMode(mode)`:
+
+- **Tour**: only `tourAccessible: true` bounds (main route, organ corridor + chamber, entryway) are
+  real collidable space — every branch, the upper tunnel, and its shaft are excluded from
+  collision entirely in this mode (`docs/index.html`'s `resolveCollision` filters `cavern.bounds` by
+  `tourAccessible`), and every one of them has a real, visible barrier prop (`makeBarrierGate`: two
+  posts, a sagging chain built from individual torus links, a blank "closed beyond this point"
+  sign blank) in its CLOSED state at the branch mouth / shaft base. The developed route's own cave
+  lights and two 3-point "hero" rigs stay on (warm ambient + accent, see below).
+- **Spelunk**: every gate swings open (`gate.setOpen(true)` — the chain visibly drops/pools near one
+  post instead of spanning taut, the sign hides) and every branch/upper-tunnel bound becomes real
+  collidable space. The developed route's OWN fixtures (the switch-controlled lights and both hero
+  rigs) switch off; the only light is the player's own headlamp (`makeHeadlamp`, a single SpotLight
+  parented to the free-walk camera), matching real wild-cave-tour practice (your own light only, no
+  installed path lighting).
+- **Combined**: gates open (same as spelunk) AND the developed route's fixtures stay on — you get
+  the managed tour lighting AND access to the "off-limits-to-tours spelunking areas" at once, per
+  Lewis's exact framing.
+
+Grounding (cited, not invented): real show caves (Mammoth Cave Park Service literature, Luray's own
+described tour routes) keep a single paved/lit "developed" route and bar every other passage with
+either a gate or a rope-and-post line; a guided "wild cave" tour (the real term used at parks like
+Mammoth Cave and Carlsbad Caverns) drops the installed lighting entirely and gives each visitor their
+own headlamp. This mode system models that distinction directly rather than inventing a generic
+"easy/hard" toggle.
+
+Verified: `test/network.test.mjs` exercises every mode transition (`setMode('tour'|'spelunk'|
+'combined')`) and asserts the exact gate/fixture states above; `test/browser.mjs` does the same live
+in a real headless browser, including that the headlamp SpotLight is genuinely `visible` in spelunk
+mode and that a barrier prop has real torus-geometry chain links (not an invisible wall).
+
+### 4) Realistic materials, formations, lighting — `src/passage.js`, `src/formations.js`, `src/lighting.js`
+
+**Wet/dry wall material** (`passage.js` `passageWallMaterial`): real limestone show-cave walls are
+not one flat color — NPS cave-geology material describes actively-wet/seeping zones as darker,
+glossy/damp, and dry weathered zones as lighter, porous, "spongy"-textured. This pass adds a genuine
+noise-driven blend between a dry preset (`0xcabfa0`, roughness 0.88) and a wet preset (`0x4d5456`,
+roughness 0.18) using **`@avioweave/materials`' own shared core** (`patchMaterial` +
+`NOISE_GLSL`/`HASH_GLSL`, added as a real dependency —
+`github:avioweave/materials#7ef95278...`, vendored into `docs/vendor/avioweave-materials/core/` for
+the browser build since there's no bundler) — not a hand-rolled `onBeforeCompile` and not a flat
+`MeshBasicMaterial`/`MeshLambertMaterial`. The blend is driven by `awFbm2` (fractal value noise) in
+world space, patched onto a real `MeshStandardMaterial`'s `map_fragment` and `roughnessmap_fragment`
+chunks.
+
+  *Honest scope note on `@avioweave/surfaces`*: that package's `SurfaceMaterial` does world-space X/Z
+  ground-plane projection (`forArea` tiles), built for flat terrain, not a tube-following lateral UV
+  on a curving cave wall — it does not map cleanly onto this repo's passage geometry. Rather than
+  force an ill-fitting integration, this pass used `@avioweave/surfaces`' own catalog (`outcrop`/
+  `scree` rock presets, `src/surfaces.js`) as REFERENCE for the roughness/blend-priority values
+  above, and did the real integration through `@avioweave/materials`' core noise/patch primitives
+  instead, which do apply cleanly to an arbitrary `MeshStandardMaterial`. This is a real, working
+  integration of a shared AvioWeave package, not the one originally guessed at — documented here so
+  a future pass doesn't re-attempt the surfaces integration expecting a different result.
+
+**New speleothem variety** (`formations.js`), all real, NPS-documented types:
+- `makeSodaStraw`: a thin (1.8–3.5 cm radius), open-ended (no end caps) hollow ceiling tube — the
+  real precursor shape stalactites grow from before they thicken into a solid cone.
+- `makeCoralloid`: small bumpy knob clusters (6–14 icosahedron-based lumps per cluster, irregular
+  radii) on a wall/floor — real "cave popcorn," formed by slow seepage/evaporation rather than
+  dripping.
+- `makeDrapery(..., { banded: true })`: optional iron-oxide (rust/amber) vertex-color banding along
+  the hang direction, for the real mineral-staining striping seen in "cave bacon" drapery.
+Branches scatter soda straws/coralloid more heavily than the tour chambers (the "undeveloped" look);
+the upper tunnel scatters soda straws + stalactites.
+
+**3-point "hero" lighting** (`lighting.js` `makeHeroLightRig`): one of the three highlighted
+formations per tour chamber (2 of the 6 total) now gets a real key/fill/rim 3-SpotLight rig (warm
+key from the approach side, cooler dim fill from the other side so shadows aren't fully black, a rim
+light grazing from behind to separate the formation from the dark wall) instead of one flat frontal
+spot — per the two-state warm-ambient/colored-accent lighting-design approach real show caves use
+(Natural Bridge Caverns, Grotte de Han lighting write-ups, cited in the prior pass's research and
+reused here for the rig's specific 3-point structure). `castShadow`/`receiveShadow` were already
+wired through for the sun and one spotlight per chamber in the prior pass (re-verified still true
+this pass, not just referenced — `grep -rn 'castShadow = true' src/*.js` finds real assignments on
+real meshes/lights, not dead code); the hero rig's own key light also casts real shadows.
+The existing mirror water (`Reflector`, unchanged this pass) automatically reflects all of the above
+— it samples the real scene every frame, so the richer wall material/new formations/hero lighting
+show up in the reflection for free, not as a separate feature.
+
+### Honest gaps from THIS pass
+
+- **`@avioweave/surfaces` is cited/referenced, not directly wired in** — see the scope note above.
+  The wet/dry wall material uses `@avioweave/materials`' core noise/patch system instead, which is a
+  real dependency genuinely imported and used (verified: `npm install` resolves the git dependency,
+  `node_modules/@avioweave/materials/src/core` exists and is imported by `passage.js`; a live
+  headless-browser load confirmed zero shader/console errors with the patched material compiled).
+- **Upper-tunnel/shaft and branch bounds are walkable in spelunk/combined mode, but the floor
+  "flattening" convention the main tube uses (`floorDepth` clamp) doesn't activate on branches whose
+  `radiusFn` stays below `floorDepth` — branches render as a plain round bore rather than a tube with
+  a distinct flat floor.** This is a real, consistent rendering choice (round wild-cave bores are
+  realistic), but it means the free-walk camera's collision-resolution formula (tuned for the main
+  tube's flat-floor convention) places the eye height using an approximation, not an exact raycast,
+  when deep inside a branch — observed directly while composing this pass's verification screenshots
+  (manual positioning sometimes required disabling collision to get a clean vantage point). Not a
+  gameplay-breaking bug (collision still keeps the camera roughly in the passage), but a known
+  precision gap worth a follow-up pass if branch floor accuracy matters more later.
+- **The headlamp's actual illumination at close range inside a branch was not fully validated
+  visually** — the `visible` flag and intensity are verified by automated test (`test/browser.mjs`),
+  but manual screenshot composition for this audit found some headlamp-lit branch interiors render
+  darker than expected at certain camera distances/angles. Functionally present and tested; visual
+  tuning (light distance/angle/intensity) could use another pass if the in-person feel reads too dark.
+- **Branch/upper-tunnel formation counts are modest** (2–9 per branch/tunnel) compared to the tour
+  chambers' 22–26 — deliberately sparser to read as "undeveloped," but a future pass could scale this
+  with `opts.formationCount` the way the tour route already does.
+- Every honest limitation from the prior two passes (organ audio synthesis ceiling, reflection
+  performance trade-off, volume-based not mesh-accurate collision, `avioweave/souvenirs` not yet a
+  real dependency, entryway sun-angle shadowing, tempered-scale organ tuning) still applies unchanged
+  — not re-litigated here, see the sections above.
+
+

@@ -117,3 +117,85 @@ export function wireSwitchToFixtures(position, fixtures) {
     onToggle: (on) => fixtures.forEach((f) => f.setOn(on)),
   });
 }
+
+/**
+ * Real show-cave "hero formation" lighting (per Natural Bridge Caverns / Grotte de Han
+ * lighting-design write-ups): a single formation picked out with a warm KEY spot from
+ * one side, a dimmer cool-tinted FILL from the other side so shadows don't go fully
+ * black, and a RIM/back light grazing from behind to separate the formation from the
+ * dark wall behind it — not one flat frontal spot. Returns the three SpotLights plus a
+ * setOn() toggle so the tour-mode lighting system can control them as a unit.
+ *
+ * @param {THREE.Vector3} target the formation's approximate center
+ * @param {THREE.Vector3} approachDir unit vector from the walkway toward the formation
+ *   (used to place key/fill/rim around it)
+ * @param {object} [opts]
+ * @param {number} [opts.keyColor=0xffb877]
+ * @param {number} [opts.fillColor=0xbcd6d2]
+ * @param {number} [opts.rimColor=0xffe9c4]
+ */
+export function makeHeroLightRig(target, approachDir, opts = {}) {
+  const {
+    keyColor = 0xffb877, fillColor = 0xbcd6d2, rimColor = 0xffe9c4,
+    keyIntensity = 30, fillIntensity = 9, rimIntensity = 14,
+  } = opts;
+  const dir = approachDir.clone().setY(0).normalize();
+  const across = new THREE.Vector3(dir.z, 0, -dir.x);
+  const group = new THREE.Group();
+
+  function spot(color, intensity, offset, castShadow) {
+    const pos = target.clone().add(offset);
+    const light = new THREE.SpotLight(color, intensity, 9, Math.PI / 5, 0.55, 1.3);
+    light.position.copy(pos);
+    light.castShadow = castShadow;
+    light.shadow.mapSize.set(256, 256);
+    light.shadow.bias = -0.002;
+    const targetObj = new THREE.Object3D();
+    targetObj.position.copy(target);
+    group.add(targetObj);
+    light.target = targetObj;
+    group.add(light);
+    return light;
+  }
+
+  const key = spot(keyColor, keyIntensity, dir.clone().multiplyScalar(-1.6).add(across.clone().multiplyScalar(0.6)).setY(1.2), true);
+  const fill = spot(fillColor, fillIntensity, dir.clone().multiplyScalar(-1.2).add(across.clone().multiplyScalar(-1.3)).setY(0.6), false);
+  const rim = spot(rimColor, rimIntensity, dir.clone().multiplyScalar(1.4).setY(2.0), false);
+
+  const rig = {
+    group,
+    key, fill, rim,
+    isOn: true,
+    setOn(value) {
+      rig.isOn = value;
+      key.intensity = value ? keyIntensity : 0;
+      fill.intensity = value ? fillIntensity : 0;
+      rim.intensity = value ? rimIntensity : 0;
+    },
+  };
+  group.userData.heroRig = rig;
+  return rig;
+}
+
+/**
+ * A single-point "headlamp" light meant to be parented to (or position-synced with)
+ * the free-walk camera in SPELUNK mode: your own light only, no installed path
+ * lighting, matching real wild-cave-tour practice. Tight-ish cone, no shadow map (the
+ * point moves every frame; a shadow-casting light that moves every frame is extremely
+ * expensive to keep recompiling — deliberately left shadowless, same cost trade-off
+ * documented for every other moving light in this repo).
+ *
+ * @param {object} [opts]
+ * @param {number} [opts.color=0xdfe9ff]
+ * @param {number} [opts.intensity=11]
+ */
+export function makeHeadlamp(opts = {}) {
+  const { color = 0xdfe9ff, intensity = 11, distance = 14, angle = Math.PI / 6 } = opts;
+  const light = new THREE.SpotLight(color, intensity, distance, angle, 0.6, 1.2);
+  light.castShadow = false;
+  const target = new THREE.Object3D();
+  light.target = target;
+  light.add(target);
+  target.position.set(0, 0, -1);
+  return light;
+}

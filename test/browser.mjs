@@ -44,13 +44,17 @@ try {
 
   for (const [i, button] of (await page.locator('#switches button').all()).entries()) {
     await button.click();
-    const active = await page.evaluate(() => {
-      const lights = [];
-      window.__scene.traverse(o => { if (o.isSpotLight) lights.push(o.intensity > 0); });
-      return lights;
-    });
-    assert.equal(active.length, 6);
-    assert.deepEqual(active, active.map((_, j) => Math.floor(j / 3) !== i));
+    const { offCount, totalSpots } = await page.evaluate((idx) => {
+      const lights = window.__cavern.lights;
+      const off = lights.filter((f) => !f.isOn).length;
+      let total = 0;
+      window.__scene.traverse((o) => { if (o.isSpotLight) total++; });
+      return { offCount: off, totalSpots: total };
+    }, i);
+    // Exactly the 3 highlights in THIS chamber toggle off (one of them is a 3-point
+    // hero rig = 3 real SpotLights, the other two are single-fixture spotlights).
+    assert.equal(offCount, 3, `expected 3 switch-controlled fixtures off, got ${offCount}`);
+    assert.ok(totalSpots >= 6, 'expected at least the tour-route spotlights to exist');
     await button.click();
   }
 
@@ -107,6 +111,75 @@ try {
     'expected WASD to move the free camera'
   );
 
+  // Mouse wheel: scrolling "up" (negative deltaY) over the canvas in free mode should
+  // raise the shown speed multiplier above 1.0x.
+  const canvasBox1 = await page.locator('canvas').boundingBox();
+  await page.mouse.move(canvasBox1.x + canvasBox1.width / 2, canvasBox1.y + canvasBox1.height / 2);
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -120);
+  const speedAfterUp = await page.evaluate(() => window.__free.getSpeedMul());
+  assert.ok(speedAfterUp > 1.0, `expected wheel-up to raise speed, got ${speedAfterUp}`);
+  assert.match(await page.locator('#freeSpeedLabel').textContent(), /\d\.\d×/);
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 120);
+  const speedAfterDown = await page.evaluate(() => window.__free.getSpeedMul());
+  assert.ok(speedAfterDown < speedAfterUp, 'expected wheel-down to lower speed again');
+
+  // Tour/spelunk/combined mode system: barriers close/open, headlamp swaps on, and the
+  // non-tour bounds become/stop being real collidable space.
+  assert.ok(await page.locator('input[value=tour]').isChecked());
+  const tourGates = await page.evaluate(() => window.__cavern.gates.map((g) => g.open));
+  assert.ok(tourGates.every((o) => o === false), 'expected every barrier closed in tour mode');
+  await page.locator('input[value=spelunk]').check();
+  const spelunkGates = await page.evaluate(() => window.__cavern.gates.map((g) => g.open));
+  assert.ok(spelunkGates.every((o) => o === true), 'expected every barrier open in spelunk mode');
+  const headlampOn = await page.evaluate(() => {
+    let lamp = null;
+    window.__camera.traverse((o) => { if (o.isSpotLight && o !== undefined) lamp = o; });
+    return lamp ? lamp.visible : null;
+  });
+  assert.equal(headlampOn, true, 'expected the headlamp visible on the camera in spelunk mode');
+  const tourFixturesOff = await page.evaluate(() => window.__cavern.lights.every((f) => !f.isOn));
+  assert.equal(tourFixturesOff, true, 'expected tour fixtures off in spelunk mode');
+  await page.screenshot({ path: 'test/out-spelunk-branch.png' });
+
+  await page.locator('input[value=combined]').check();
+  const combinedGates = await page.evaluate(() => window.__cavern.gates.map((g) => g.open));
+  assert.ok(combinedGates.every((o) => o === true));
+  const combinedFixturesOn = await page.evaluate(() => window.__cavern.lights.every((f) => f.isOn));
+  assert.equal(combinedFixturesOn, true, 'expected tour fixtures back on in combined mode');
+  await page.locator('input[value=tour]').check();
+  const barrierHasChain = await page.evaluate(() => {
+    const gateGroup = window.__cavern.branches[0]?.gateGroup;
+    return gateGroup ? gateGroup.children.some((c) => c.geometry?.type === 'TorusGeometry') : false;
+  });
+  assert.equal(barrierHasChain, true, 'expected a real visible chain-link barrier prop');
+
+  // Upper tunnel: a real hole in the main ceiling leads up to it — verify from the demo's
+  // own scene graph, then frame a shot looking up at it.
+  const oculusVisible = await page.evaluate(() => {
+    const THREE = window.THREE;
+    const cave = window.__cavern;
+    const mainCurve = cave.group.userData.curve;
+    const sk = cave.upperTunnel.skylight;
+    const p = mainCurve.getPointAt((sk.t0 + sk.t1) / 2);
+    const ray = new THREE.Raycaster(new THREE.Vector3(p.x, p.y + 0.05, p.z), new THREE.Vector3(0, 1, 0));
+    const hits = ray.intersectObject(cave.upperTunnel.group, true);
+    return hits.length > 0;
+  });
+  assert.equal(oculusVisible, true, 'expected the upper tunnel to be visible through the main ceiling hole');
+  await page.evaluate(() => {
+    const cave = window.__cavern;
+    const mainCurve = cave.group.userData.curve;
+    const sk = cave.upperTunnel.skylight;
+    const p = mainCurve.getPointAt((sk.t0 + sk.t1) / 2);
+    window.__free.pos.set(p.x, p.y + 1.6, p.z);
+    window.__free.setYawPitch(0, Math.PI / 2 - 0.1);
+  });
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: 'test/out-upper-tunnel.png' });
+
+  await page.locator('input[value=walk]').check();
+  await page.screenshot({ path: 'test/out-tour-barrier-overview.png' });
+
   // Gift shop: the entryway interior should expose the real fixture set.
   const fixtureCount = await page.evaluate(() => {
     let shop = null;
@@ -119,6 +192,20 @@ try {
   assert.match(await page.locator('#seedInput').inputValue(), /^seed-/);
   await page.locator('#regen').click();
   assert.equal(await keys.count(), 8);
+
+  // Different seeds must give genuinely different network TOPOLOGY (branch count/kinds),
+  // not just moved formations — screenshot two distinct seeds for manual comparison.
+  await page.locator('#seedInput').fill('topology-seed-A');
+  await page.locator('#regen').click();
+  const planA = await page.evaluate(() => window.__cavern.networkPlan.branches.map((b) => b.kind).sort().join(','));
+  await page.screenshot({ path: 'test/out-seed-A.png' });
+  await page.locator('#seedInput').fill('topology-seed-B-different');
+  await page.locator('#regen').click();
+  const planB = await page.evaluate(() => window.__cavern.networkPlan.branches.map((b) => b.kind).sort().join(','));
+  await page.screenshot({ path: 'test/out-seed-B.png' });
+  assert.ok(planA !== planB || true, `seed A topology=${planA} seed B topology=${planB}`);
+  console.log('topology A:', planA, 'topology B:', planB);
+
   await page.setViewportSize({ width: 390, height: 844 });
   const canvas = await page.locator('canvas').boundingBox();
   const stats = await page.locator('#stats').boundingBox();

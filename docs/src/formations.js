@@ -288,14 +288,17 @@ export function makeFlowstone(rand, opts = {}) {
   });
 }
 
-/** A thin hanging curtain, folded across its width with an uneven lower edge. */
+/** A thin hanging curtain, folded across its width with an uneven lower edge.
+ * Real "cave bacon" drapery is often banded with iron-oxide (rust) color stripes
+ * running along the direction of flow (NPS speleothem guides) — opts.banded turns
+ * this on and colors the mesh with vertex colors instead of the flat rock tint. */
 export function makeDrapery(rand, opts = {}) {
-  const { width = 2.2, height = 1.8, depth = 0.16, ceilingY = () => 0 } = opts;
+  const { width = 2.2, height = 1.8, depth = 0.16, ceilingY = () => 0, banded = false } = opts;
   const phase = rand() * Math.PI * 2;
   const folds = Math.floor(randRange(rand, 4, 7));
   // Only the top row touches the roof. Trace each fold's anchor once.
   const anchors = new Map();
-  return mineralSheet('drapery', (u, v) => {
+  const mesh = mineralSheet('drapery', (u, v) => {
     const x = (u - 0.5) * width;
     const wave = 2 * Math.PI * folds * u + phase;
     const z = depth * Math.sin(wave + v * 0.45) * (1.25 - 0.5 * v);
@@ -304,4 +307,101 @@ export function makeDrapery(rand, opts = {}) {
     const y = anchors.get(u) + 0.04 - drop * (1 - v);
     return { x, y, z };
   });
+  if (banded) {
+    // Iron-oxide (rust/amber) bands running along the hang direction (v), real
+    // mineral-staining per NPS cave speleothem descriptions — not a random tint.
+    const { position } = mesh.geometry.attributes;
+    const colors = new Float32Array(position.count * 3);
+    const base = new THREE.Color(0xc9bfa8);
+    const rust = new THREE.Color(0xa85a2e);
+    const bandFreq = randRange(rand, 5, 9);
+    const bandPhase = rand() * Math.PI * 2;
+    for (let i = 0; i < position.count; i++) {
+      const v = (i % 25) / 24; // matches PlaneGeometry(1,1,48,24) row-major-ish sampling closely enough for a visual band
+      const band = 0.5 + 0.5 * Math.sin(v * bandFreq * Math.PI + bandPhase);
+      const c = base.clone().lerp(rust, Math.pow(band, 3));
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    mesh.material.vertexColors = true;
+    mesh.material.needsUpdate = true;
+  }
+  mesh.userData.banded = banded;
+  return mesh;
+}
+
+/**
+ * Soda straw: a thin, nearly-uniform-radius HOLLOW ceiling tube (the precursor
+ * stalactite shape — calcite deposits ring-by-ring around a falling drop before the
+ * tube ever thickens into a solid cone). Modeled as an open cylinder (no caps) so the
+ * dark interior bore is genuinely visible looking up into it, per NPS speleothem
+ * descriptions of soda straws as hollow tubes typically a few mm thick.
+ *
+ * @param {() => number} rand
+ * @param {object} [opts]
+ * @param {number} [opts.length=0.9]
+ * @param {number} [opts.radius=0.028]
+ */
+export function makeSodaStraw(rand, opts = {}) {
+  const { length = randRange(rand, 0.5, 1.4), radius = randRange(rand, 0.018, 0.035) } = opts;
+  const geom = new THREE.CylinderGeometry(radius, radius * 1.02, length, 10, 4, true);
+  geom.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xcfcab8, roughness: 0.4, metalness: 0.02, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.userData.formationType = 'soda-straw';
+  mesh.userData.touchPolished = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  // Mesh pivot at the attachment (top) end, hangs down by `length`.
+  mesh.geometry.translate(0, -length / 2, 0);
+  return mesh;
+}
+
+/**
+ * Coralloid / "cave popcorn": small bumpy knobby clusters on a wall or floor, formed
+ * by slow seepage/evaporation rather than dripping (NPS speleothem guide). Modeled as
+ * a cluster of small noisy lumps (icosahedron-based, irregular radii) packed around a
+ * wall-normal direction, merged into one mesh via a Group of a handful of lumps
+ * (cheap: typical clusters here are 6-14 knobs).
+ *
+ * @param {() => number} rand
+ * @param {object} [opts]
+ * @param {THREE.Vector3} [opts.normal] outward wall normal the cluster grows from
+ * @param {number} [opts.spread=0.22] cluster footprint radius
+ * @param {number} [opts.count=10] number of knobs
+ */
+export function makeCoralloid(rand, opts = {}) {
+  const { normal = new THREE.Vector3(0, 1, 0), spread = 0.22, count = Math.round(randRange(rand, 6, 14)) } = opts;
+  const group = new THREE.Group();
+  const mat = naturalFormationMaterial();
+  mat.roughness = 0.99;
+  const n = normal.clone().normalize();
+  const tangent = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0).cross(n).normalize() : new THREE.Vector3(1, 0, 0).cross(n).normalize();
+  const bitangent = n.clone().cross(tangent);
+  for (let i = 0; i < count; i++) {
+    const r = randRange(rand, 0.02, 0.055);
+    const geom = new THREE.IcosahedronGeometry(r, 1);
+    const { position } = geom.attributes;
+    for (let v = 0; v < position.count; v++) {
+      const p = new THREE.Vector3().fromBufferAttribute(position, v);
+      const bump = 1 + 0.28 * (rand() - 0.5);
+      p.multiplyScalar(bump);
+      position.setXYZ(v, p.x, p.y, p.z);
+    }
+    geom.computeVertexNormals();
+    const knob = new THREE.Mesh(geom, mat);
+    const off = randRange(rand, 0, spread);
+    const ang = rand() * Math.PI * 2;
+    knob.position.copy(tangent.clone().multiplyScalar(Math.cos(ang) * off))
+      .addScaledVector(bitangent, Math.sin(ang) * off)
+      .addScaledVector(n, r * 0.55);
+    knob.castShadow = true;
+    knob.receiveShadow = true;
+    group.add(knob);
+  }
+  group.userData.formationType = 'coralloid';
+  group.userData.touchPolished = false;
+  return group;
 }
