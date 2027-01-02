@@ -353,6 +353,18 @@ export function generateCavern(seed, opts = {}) {
     shelf.position.copy(pos);
     feature.position.copy(pos);
     group.add(shelf, feature);
+    // A dedicated low fixture directly over each water feature: the still pond's
+    // Reflector literally mirrors whatever is overhead, so with no fixture specifically
+    // aimed at it the reflection samples dark empty ceiling and reads as a black hole in
+    // the floor (see water.js fix comment for the full root-cause). A real show-cave
+    // pond is always its own lit highlight, not an unlit gap between formation fixtures.
+    const waterLight = makeWallWash(waterRand, pos.clone().setY(pos.y + 2.0), {
+      intensity: 7, distance: 7, decay: 1.6, color: feature.userData.waterType === 'still-pond' ? 0xbcd6d2 : 0xe8e0c8,
+    });
+    waterLight.group.userData.t = t;
+    waterLight.group.userData.wallWash = true;
+    group.add(waterLight.group);
+    washLights.push(waterLight);
   }
 
   // Select and wire highlights within each chamber, independently of creation order.

@@ -46,7 +46,18 @@ const CaveWaterShader = {
       float r2 = cos(vLocal.y * 1.7 - time * 0.6) * 0.010;
       vec4 uv = vUv + vec4(r1, r2, 0.0, 0.0);
       vec4 base = texture2DProj(tDiffuse, uv);
-      gl_FragColor = vec4(blendOverlay(base.rgb, color), 0.92);
+      // Real bug fix: blendOverlay(base, color) collapses to pure BLACK whenever the
+      // reflected scene above the pond is dark (which it very often is mid-tunnel,
+      // away from any formation-anchored hero light) because overlay's dark branch is
+      // 2*base*blend — zero base multiplies straight through to zero regardless of the
+      // pond's own tint. On screen this reads exactly like a solid black hole punched
+      // in the floor, not like still water, which is the reported "black void" bug.
+      // Real water is never literally black even unlit (it has its own body color) —
+      // floor the result at a dim fraction of the pond's own tint so it always reads
+      // as dark water, never as an empty hole.
+      vec3 overlaid = blendOverlay(base.rgb, color);
+      vec3 floorColor = clamp(color * 3.0, 0.0, 1.0);
+      gl_FragColor = vec4(max(overlaid, floorColor), 0.92);
     }`,
 };
 
