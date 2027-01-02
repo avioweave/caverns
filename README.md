@@ -174,11 +174,17 @@ is `skyline-1`. Enter a seed and choose **Generate** to reproduce a layout,
 or choose **Random seed**. The demo requests 26 natural formations along a
 46 m route. The sidebar lists counts by type, excluding the eight organ notes.
 
-- **Walk the tour route** starts just beyond the shaft and loops automatically.
-  The route genuinely curves (an S-bend in plan, not a straight diagonal). The
-  rough rock path has chisel marks. The second half has a concrete deck
-  and two railings. The pond (now a real animated mirror reflecting the
-  ceiling above it) and the gently pulsing, rippling seep sit beside the path.
+- **Walk the tour route** starts just beyond the shaft. The route genuinely
+  curves (an S-bend in plan, not a straight diagonal). The rough rock path
+  has chisel marks. The second half has a concrete deck and two railings.
+  The pond (now a real animated mirror reflecting the ceiling above it) and
+  the gently pulsing, rippling seep sit beside the path. Rather than looping
+  back to the entrance, the demo generates and splices in fresh adjoining
+  cave segments — rigidly attached at the exact point/heading the previous
+  one ends, continuing the same curve with no kink or gap — just ahead of
+  the camera as the tour nears the end of what's built, so the walkthrough
+  continues through new chambers indefinitely instead of reaching the open
+  end of a finite tube.
 - **Orbit** resets to an exterior view. Drag to rotate and scroll to zoom.
   The entryway now has a real exterior (facade, roofline, signboard,
   parking/approach path) visible from outside.

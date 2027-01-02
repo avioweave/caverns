@@ -146,6 +146,12 @@ camera.add(headlamp);
 scene.add(camera);
 
 let cavern = null;
+// Chain of cavern segments keyed by segmentIndex, so the 'walk' tour can keep
+// building fresh segments ahead of the camera instead of teleporting back to the
+// start when it runs out of built geometry (see animate()'s walk-mode block).
+// cavern (above) always stays the segment-0 object: it owns the entryway, organ
+// chamber, branches/upper-tunnel, bounds/gates, and the sidebar UI — never disposed.
+let chain = new Map(); // segmentIndex -> cavern segment object
 let audioCtx = null;
 let visitMode = 'tour';
 
@@ -272,19 +278,25 @@ function stats() {
   ].join('\n');
 }
 
+function disposeSegment(seg) {
+  scene.remove(seg.group);
+  seg.group.traverse(object => {
+    object.geometry?.dispose();
+    object.material?.dispose();
+  });
+}
+
 function build(seed) {
-  if (cavern) {
-    scene.remove(cavern.group);
-    cavern.group.traverse(object => {
-      object.geometry?.dispose();
-      object.material?.dispose();
-    });
-  }
+  if (cavern) disposeSegment(cavern);
+  for (const seg of chain.values()) disposeSegment(seg);
+  chain = new Map();
   cavern = generateCavern(seed, { length: 46, formationCount: 26 });
+  chain.set(0, cavern);
   scene.add(cavern.group);
   cavern.group.updateMatrixWorld(true);
   cavern.setMode(visitMode);
   window.__cavern = cavern;
+  currentSegment = 0;
   walkT = 0.08;
   freePos.copy(cavern.deckPointAt(0.1));
   freePos.y += 1.6;
@@ -293,6 +305,30 @@ function build(seed) {
   document.getElementById('stats').textContent = stats();
   buildSwitchUI();
   buildOrganUI();
+}
+
+// Build and splice in the next cavern segment, continuing the SAME curve (rigidly
+// attached at the previous segment's own t=1 endpoint/exit heading — see cavern.js's
+// "chaining for endless tours" comment) so the tube the camera is walking through
+// never ends. This is what replaced the old walkT > 0.98 -> 0.08 teleport, which
+// snapped the camera back to the start and, just before that snap, had it staring
+// into the unbuilt far end of the finite tube at the dark scene background
+// (#0b0d10) for several seconds: the real "walk mode goes black" bug.
+function ensureSegment(index) {
+  if (chain.has(index)) return chain.get(index);
+  const prev = chain.get(index - 1);
+  const seg = generateCavern(`${document.getElementById('seedInput').value || 'default'}-seg${index}`, {
+    length: 46, formationCount: 26, segmentIndex: index, origin: prev.origin, startHeading: prev.heading,
+  });
+  chain.set(index, seg);
+  scene.add(seg.group);
+  seg.group.updateMatrixWorld(true);
+  // Bound memory: dispose segments that are two or more behind the current one,
+  // but never the segment-0 object (it owns the UI's switches/organ/bounds).
+  for (const [i, old] of chain) {
+    if (i !== 0 && i < index - 1) { disposeSegment(old); chain.delete(i); }
+  }
+  return seg;
 }
 
 document.querySelectorAll('input[name=visitMode]').forEach(r => {
@@ -313,6 +349,7 @@ document.getElementById('newSeed').addEventListener('click', () => {
 });
 
 let walkT = 0.08;
+let currentSegment = 0;
 let mode = 'walk';
 
 // --- Free walk/look camera ---------------------------------------------------------
@@ -490,13 +527,22 @@ const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, clock.getDelta());
-  if (cavern) cavern.update(dt);
+  for (const seg of chain.values()) seg.update(dt);
 
   if (mode === 'walk') {
     walkT += dt * 0.02;
-    if (walkT > 0.98) walkT = 0.08;
-    const p = cavern.deckPointAt(walkT);
-    const look = cavern.deckPointAt(Math.min(1, walkT + 0.08));
+    // Pre-build the next segment well before the camera reaches the end of this
+    // one's tube, so it's ready the moment walkT actually crosses 1 — never teleport
+    // back to the start (see the "endless tours" comment on ensureSegment/cavern.js).
+    if (walkT > 0.85) ensureSegment(currentSegment + 1);
+    if (walkT >= 1) { walkT -= 1; currentSegment += 1; }
+    const active = chain.get(currentSegment);
+    const p = active.deckPointAt(walkT);
+    // Look ahead by 0.08; if that crosses into the next segment, read the look
+    // point from there instead of clamping at 1 (the clamp is what used to make
+    // the camera stare straight at the dead-end/void right before the old snap).
+    const lookT = walkT + 0.08;
+    const look = lookT <= 1 ? active.deckPointAt(lookT) : ensureSegment(currentSegment + 1).deckPointAt(lookT - 1);
     camera.position.set(p.x, p.y + 1.55, p.z);
     camera.lookAt(look.x, look.y + 1.15, look.z);
   } else if (mode === 'orbit') {
