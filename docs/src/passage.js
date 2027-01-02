@@ -34,6 +34,20 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
     floorDepth,
     bumpiness = 0.28,
     skylights = [],
+    // Real bug (spot-checked independently of the pond/reflector fix): this tube's two
+    // ring-stack ends were never capped, so ANY view direction that grazes close enough
+    // to the t=0/t=1 rim to miss the curving side wall sails straight through the open
+    // mouth into the renderer's empty scene background — reading as a flat, textureless
+    // BLACK SILHOUETTE (confirmed live: a vertical/backward Raycaster from inside the
+    // tube near t~0.1 returns ZERO hits out to far=200, i.e. genuinely no geometry in
+    // that direction, not just unlit geometry). The one end that's EVER actually exposed
+    // during normal play is t=0 on the main (segmentIndex 0) tube — nothing is ever built
+    // "before" it, unlike t=1 which always has a next chained segment spliced on before
+    // the camera can reach it (see cavern.js's own comment on ensureSegment). Default
+    // both to false so every existing caller/test is untouched; cavern.js opts in for
+    // the main segment's start only.
+    capStart = false,
+    capEnd = false,
   } = opts;
 
   if (!pathPoints || pathPoints.length < 2) {
@@ -116,6 +130,14 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
     }
   }
 
+  const ringGridVertexCount = positions.length / 3;
+  if (capStart || capEnd) {
+    const t0 = curve.getTangentAt(0.0001);
+    const t1 = curve.getTangentAt(0.9999);
+    if (capStart) addRingCap(positions, uvs, indices, 0, ringVerts, radialSegments, t0);
+    if (capEnd) addRingCap(positions, uvs, indices, tubularSegments * ringVerts, ringVerts, radialSegments, t1.clone().negate());
+  }
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -123,7 +145,46 @@ export function buildPassageGeometry(rand, pathPoints, opts = {}) {
   geom.computeVertexNormals();
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
+  geom.userData.ringGridVertexCount = ringGridVertexCount;
   return { geometry: geom, curve };
+}
+
+/**
+ * Fan-triangulate a flat cap across one ring of already-pushed vertices (adds one new
+ * centroid vertex, auto-winds each fan triangle so its normal points toward `outward`).
+ * Same pattern as formations.js's addRingCap, kept local here per that file's own
+ * precedent of not sharing this one helper across modules.
+ */
+function addRingCap(positions, uvs, indices, ringStart, ringVerts, radialSegments, outward) {
+  let cx = 0, cy = 0, cz = 0;
+  for (let seg = 0; seg < radialSegments; seg++) {
+    const i = (ringStart + seg) * 3;
+    cx += positions[i]; cy += positions[i + 1]; cz += positions[i + 2];
+  }
+  cx /= radialSegments; cy /= radialSegments; cz /= radialSegments;
+  const centerIdx = positions.length / 3;
+  positions.push(cx, cy, cz);
+  uvs.push(0.5, 0.5);
+  for (let seg = 0; seg < radialSegments; seg++) {
+    const a = ringStart + seg;
+    const b = ringStart + seg + 1;
+    pushAutoTriCap(positions, indices, centerIdx, a, b, outward);
+  }
+}
+
+/** Same auto-winding trick as formations.js/walkway.js's local helpers. */
+function pushAutoTriCap(positions, indices, a, b, c, outward) {
+  const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+  const bx = positions[b * 3], by = positions[b * 3 + 1], bz = positions[b * 3 + 2];
+  const cx = positions[c * 3], cy = positions[c * 3 + 1], cz = positions[c * 3 + 2];
+  const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+  const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  const dot = nx * outward.x + ny * outward.y + nz * outward.z;
+  if (dot < 0) indices.push(a, c, b);
+  else indices.push(a, b, c);
 }
 
 /** Default radius profile: narrower passage widening into two chamber bulges. */

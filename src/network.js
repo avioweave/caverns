@@ -4,6 +4,7 @@ import { randRange, randPick } from './rng.js';
 import { makeStalactite, makeStalagmite, makeColumn, makeCoralloid, makeSodaStraw } from './formations.js';
 import { makeCaveLight } from './lighting.js';
 import { makeBarrierGate } from './barrier.js';
+import { makeRoughWalkway } from './walkway.js';
 
 // Real branching cave network: the seed drives genuine STRUCTURE (branch count,
 // junction points, dead-end vs. chamber vs. loop-back topology, room shape), not just
@@ -25,6 +26,7 @@ import { makeBarrierGate } from './barrier.js';
  */
 export function planNetwork(rand, opts = {}) {
   const reserved = [...(opts.reservedT ?? [])];
+
   const branchCount = 1 + Math.floor(rand() * 3); // 1, 2 or 3 — varies by seed
   const kinds = ['deadend', 'chamber', 'loop'];
   const branches = [];
@@ -55,7 +57,28 @@ export function planNetwork(rand, opts = {}) {
     curveAmp: randRange(rand, 1.2, 3.2),
     curveFreq: randRange(rand, 0.8, 2.0),
   };
-  return { branches, upperTunnel };
+  reserved.push(upperT);
+
+  // Overlook: "you can look over a rail and see another path further down below" —
+  // a window punched in the main tube's own FLOOR (beyond the walkway's own footprint,
+  // where the floor is flattened rock, not the walkway deck itself — see buildOverlook's
+  // doc comment) revealing a genuinely separate, lower gallery visible through it.
+  // Placed in the SECOND HALF of the route on purpose: that's where the finished
+  // walkway tier (with its own railing on both sides, see cavern.js's finishedPts
+  // range) runs, so "look over a rail" is literally true without building a bespoke
+  // railing just for this one feature.
+  let overlookT;
+  tries = 0;
+  do { overlookT = randRange(rand, 0.52, 0.88); tries++; } while (reserved.some((u) => Math.abs(u - overlookT) < 0.08) && tries < 25);
+  const overlook = {
+    t: overlookT,
+    side: rand() < 0.5 ? -1 : 1,
+    lateralFrac: randRange(rand, 0.62, 0.82), // fraction of local radius, beyond the 1.8m-wide deck's own half-width
+    drop: randRange(rand, 4.5, 6.5), // metres the lower gallery sits below the main floor
+    outFrac: randRange(rand, 1.3, 1.9), // how far beyond the opening the lower gallery sits, x local radius
+    wander: randRange(rand, -2, 2),
+  };
+  return { branches, upperTunnel, overlook };
 }
 
 function branchRadiusFn(kind, roomShape, roomRadius) {
@@ -322,4 +345,111 @@ export function buildUpperTunnel(rand, plan, main) {
   };
 
   return { group, bound, shaftBound, skylight, formations, fixture, shaftBottom, shaftTop };
+}
+
+/**
+ * Build the overlook: "you can look over a rail and see another path further down
+ * below" (Lewis's own words). A window punched into the main tube's own FLOOR —
+ * specifically into the flattened "lower" ring band (see passage.js's ring-building
+ * loop: any ring angle with sin(theta) < 0 is the flat floor/lower-wall region, not the
+ * bumpy upper wall), positioned laterally BEYOND the 1.8m-wide walkway deck's own
+ * footprint so the deck itself is never touched — the gap opens in the bare floor
+ * rock just past where the existing finished-tier railing (see cavern.js's
+ * finishedPts/makeConcreteWalkway — the overlook's own t is deliberately chosen inside
+ * that tier's range) already stands between the visitor and the drop. Below and
+ * further out past the opening sits a genuinely separate, independently lit lower
+ * gallery passage, so looking down through the window reveals real geometry, never an
+ * unlit/black gap — same principle as buildUpperTunnel's oculus, mirrored downward.
+ *
+ * Ring-angle convention (shared with passage.js): theta=0 is +acrossAt(t) (one lateral
+ * side), theta=π is the other lateral side, and sin(theta) < 0 is the floor band.
+ * `thetaCenter` below is solved so its lateral component (cos) matches the requested
+ * offset while its sin stays negative (floor, not wall/ceiling).
+ *
+ * @param {() => number} rand
+ * @param {object} plan the `overlook` entry from planNetwork()
+ * @param {object} main { curve, acrossAt, tangentXZAt, floorDepth, radiusFn }
+ */
+export function buildOverlook(rand, plan, main) {
+  const group = new THREE.Group();
+  const mainCurve = main.curve;
+  const p0 = mainCurve.getPointAt(plan.t);
+  const mainRadiusFn = main.radiusFn ?? defaultPassageRadiusFn;
+  const mainRadius = mainRadiusFn(plan.t);
+  const across = main.acrossAt(plan.t);
+  const tangent = main.tangentXZAt(plan.t);
+  const floorY = p0.y - main.floorDepth;
+
+  const lateralOffset = plan.side * plan.lateralFrac * mainRadius;
+  const cosC = THREE.MathUtils.clamp(lateralOffset / mainRadius, -0.92, 0.92);
+  const thetaCenter = 2 * Math.PI - Math.acos(cosC); // floor band (sin < 0), matching lateral cos
+
+  const mainLen = mainCurve.getLength();
+  const windowLenM = 2.4; // along-tube window length, metres
+  const dt = Math.min(0.045, (windowLenM / 2) / mainLen);
+  const skylight = { t0: plan.t - dt, t1: plan.t + dt, angleCenter: thetaCenter, angleHalfWidth: 0.42 };
+
+  // Lower gallery: a short, independently-curving passage well below and further
+  // laterally out than the window itself.
+  const windowFloorPoint = p0.clone().addScaledVector(across, lateralOffset);
+  windowFloorPoint.y = floorY;
+  const galleryCenter = windowFloorPoint.clone()
+    .addScaledVector(across, plan.side * mainRadius * plan.outFrac)
+    .addScaledVector(new THREE.Vector3(0, -1, 0), plan.drop);
+  const galleryPts = [
+    galleryCenter.clone().addScaledVector(tangent, -4),
+    galleryCenter.clone(),
+    galleryCenter.clone().addScaledVector(tangent, 4).addScaledVector(across, plan.side * plan.wander),
+  ];
+  const galleryRadiusFn = (t) => 1.5 + Math.sin(t * Math.PI) * 0.6;
+  const gallery = makePassage(rand, galleryPts, {
+    radiusFn: galleryRadiusFn,
+    floorDepth: 1.2,
+    radialSegments: 18,
+    tubularSegments: 30,
+  });
+  group.add(gallery);
+  const galleryCurve = gallery.userData.curve;
+
+  // A handful of formations plus a real concrete-and-rail walkway below, so it reads
+  // as "another DEVELOPED path" (per Lewis's own wording), not just an empty pit.
+  const galleryWalkPts = Array.from({ length: 9 }, (_, i) => {
+    const t = i / 8;
+    const p = galleryCurve.getPointAt(t).clone();
+    p.y -= 1.2 - 0.1;
+    return p;
+  });
+  const galleryWalkway = makeRoughWalkway(rand, galleryWalkPts, { width: 1.3 });
+  group.add(galleryWalkway);
+
+  const formations = [];
+  for (let i = 0; i < 5; i++) {
+    const t = randRange(rand, 0.15, 0.85);
+    const center = galleryCurve.getPointAt(t);
+    const r = galleryRadiusFn(t);
+    let mesh;
+    if (i % 2 === 0) {
+      mesh = makeStalagmite(rand, { height: randRange(rand, 0.5, 1.3) });
+      mesh.position.copy(center);
+      mesh.position.y -= 1.2 * 0.85;
+    } else {
+      mesh = makeStalactite(rand, { height: randRange(rand, 0.5, 1.2) });
+      mesh.position.copy(center);
+      mesh.position.y += r * 0.88;
+    }
+    mesh.userData.t = t;
+    group.add(mesh);
+    formations.push(mesh);
+  }
+
+  // Warm accent light down in the gallery so its glow (and the formations it lights)
+  // is genuinely visible looking down through the window from the main route above —
+  // the actual "feelings of how the light affects the cavern" payoff for this feature.
+  const midPoint = galleryCurve.getPointAt(0.5);
+  const fixture = makeCaveLight(rand, midPoint.clone().setY(midPoint.y - galleryRadiusFn(0.5) * 0.3), midPoint.clone().setY(midPoint.y + galleryRadiusFn(0.5) * 0.6), {
+    intensity: 14, color: 0xffcf8f,
+  });
+  group.add(fixture.group);
+
+  return { group, skylight, formations, fixture, galleryCurve };
 }

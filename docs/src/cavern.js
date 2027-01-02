@@ -7,7 +7,7 @@ import { makeCaveLight, wireSwitchToFixtures, makeHeroLightRig, makeWallWash } f
 import { makeStillPond, makePressurizedSeep } from './water.js';
 import { makeEntryway } from './entryway.js';
 import { makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
-import { planNetwork, buildBranch, buildUpperTunnel } from './network.js';
+import { planNetwork, buildBranch, buildUpperTunnel, buildOverlook } from './network.js';
 import { makeBarrierGate } from './barrier.js';
 import { applyRockTexture } from './rockTexture.js';
 
@@ -81,6 +81,11 @@ export function generateCavern(seed, opts = {}) {
   const forward0 = new THREE.Vector3(Math.sin(startHeading), 0, Math.cos(startHeading));
   const across0 = new THREE.Vector3(Math.cos(startHeading), 0, -Math.sin(startHeading));
 
+  // --- network plan: branches + upper tunnel + overlook (segment 0 only) --
+  const networkRand = mulberry32(mixSeed(baseSeed, 'network'));
+  const organBranchT = 0.74; // reserved: the organ's own side corridor (see below)
+  const netPlan = isMain ? planNetwork(networkRand, { reservedT: [organBranchT] }) : { branches: [], upperTunnel: null, overlook: null };
+
   // --- passage centerline: a real, per-seed-varied S-curve in plan -------------
   // (freq1/freq2/ampJitter/vBendFreq all draw from the seed, so different seeds
   // genuinely change the MAIN route's own shape, not just where branches hang off it)
@@ -145,11 +150,6 @@ export function generateCavern(seed, opts = {}) {
     return p;
   }
 
-  // --- network plan: branches + upper tunnel, decided by the seed (segment 0 only) --
-  const networkRand = mulberry32(mixSeed(baseSeed, 'network'));
-  const organBranchT = 0.74; // reserved: the organ's own side corridor (see below)
-  const netPlan = isMain ? planNetwork(networkRand, { reservedT: [organBranchT] }) : { branches: [], upperTunnel: null };
-
   // --- passage radius profile: genuinely dramatic per-seed width/height variety ---
   // Lewis's own words: "caverns are at odd shapes. sometimes very cramped, other
   // times they wind back ... there are feelings of how the light affects the
@@ -165,11 +165,14 @@ export function generateCavern(seed, opts = {}) {
   const radiusProfileRand = mulberry32(mixSeed(baseSeed, 'radiusProfile'));
   const radiusAvoidT = [0.28, 0.72, organBranchT, ...netPlan.branches.map((b) => b.t)];
   if (netPlan.upperTunnel) radiusAvoidT.push(netPlan.upperTunnel.t);
+  if (netPlan.overlook) radiusAvoidT.push(netPlan.overlook.t);
   const radiusFn = makeVariedPassageRadiusFn(radiusProfileRand, { avoidT: radiusAvoidT });
 
   const mainHelpers = { floorPointAt, acrossAt, headingAt, tangentXZAt, curve, floorDepth, radiusFn };
   const upperTunnelRand = mulberry32(mixSeed(baseSeed, 'upperTunnel'));
   const upperTunnel = isMain ? buildUpperTunnel(upperTunnelRand, netPlan.upperTunnel, mainHelpers) : null;
+  const overlookRand = mulberry32(mixSeed(baseSeed, 'overlook'));
+  const overlook = isMain ? buildOverlook(overlookRand, netPlan.overlook, mainHelpers) : null;
 
   // --- main passage mesh, NOW built with the upper tunnel's real ceiling hole --
   const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
@@ -189,7 +192,14 @@ export function generateCavern(seed, opts = {}) {
     radiusFn,
     tubularSegments: opts.tubularSegments ?? 120,
     radialSegments: opts.radialSegments ?? 32,
-    skylights: isMain ? [upperTunnel.skylight] : [],
+    skylights: isMain ? [upperTunnel.skylight, ...(overlook ? [overlook.skylight] : [])] : [],
+    // Cap the t=0 end ONLY for the true first segment: nothing is ever built "before"
+    // it, so it's the one end a free-walking/look-back camera can genuinely see clean
+    // through into the render void (see passage.js's capStart doc comment for the full
+    // black-silhouette root cause this closes). A chained segment's own t=0 always
+    // coincides with the PRIOR segment's t=1 (no gap to begin with), and t=1 always has
+    // its next segment spliced on before the camera arrives, so neither needs a cap.
+    capStart: isMain,
   });
   passage.userData.radiusFn = radiusFn;
   group.add(passage);
@@ -513,6 +523,9 @@ export function generateCavern(seed, opts = {}) {
 
     // --- upper tunnel: add its built group now that the main passage has the hole ---
     group.add(upperTunnel.group);
+    // Overlook: a window already punched into the main passage's floor above; its own
+    // lower-gallery group just needs adding now.
+    group.add(overlook.group);
     // A small horizontal grate/gate at the shaft's base — same visible-barrier prop as a
     // branch mouth, laid flat to read as "a grate over the climb", gating tour access.
     const shaftGate = makeBarrierGate({ width: 1.3, height: 0.7 });
@@ -602,6 +615,7 @@ export function generateCavern(seed, opts = {}) {
     bounds,
     branches,
     upperTunnel: upperTunnelOut,
+    overlook,
     gates,
     networkPlan: netPlan,
     getMode,

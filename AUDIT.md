@@ -392,4 +392,81 @@ runs (a real, if partial, improvement — not the whole story).
     attempted this pass since it's a larger structural change than the time budget for this pass
     allowed).
 
+## 2027-01-02: black-void root-cause #2, a real overlook feature, hairpin re-attempted and re-reverted
+
+**1) A second, different black-void bug (NOT the pond/reflector one fixed above).** Spot-checked
+at a different tunnel location (free-cam walk, `deckPointAt(t)` + yaw=0/pitch=0, t in 0.0-0.3) and
+found a flat, textureless black silhouette filling much of the frame. Ruled out "just an unlit rock
+face" with a real raycast: `new THREE.Raycaster(camera.position, camera.getWorldDirection())` from
+that exact spot returned **zero hits** out to `far=200` — there was genuinely no geometry in that
+direction, not merely unlit geometry. Root cause: `buildPassageGeometry`'s main tube has never had
+end caps (open ring-stack at both t=0 and t=1) — at shallow t early in the route, a look-back
+(toward the entrance) can graze past the tube's own curving wall and see clean through the open
+mouth into the renderer's unset (black) scene background. **Fix:** `passage.js` gained
+`capStart`/`capEnd` options (a fan-triangulated disc closing the ring, same `addRingCap` pattern
+`formations.js` already uses for spike/column tips) and `cavern.js` enables `capStart` ONLY for the
+true first segment (`segmentIndex === 0`) — the one end nothing is ever built "before". The t=1 end
+and every chained segment's own t=0 are deliberately left open (by design, per the existing
+endless-walk splicing comment) since they're never actually exposed to the camera. Verified: an
+isolated `buildPassageGeometry` boundary-edge check goes from 32→0 boundary edges with both caps on;
+the real per-seed main tube's boundary-edge count (74-76, consistent across seeds) is now entirely
+accounted for by the intentional t=1 rim + oculus/overlook window holes, not the old t=0 gap; live
+Playwright re-check at the exact reported spot shows the capped wall instead of void, and the same
+raycast now returns a real `MeshStandardMaterial` hit at 5.98m instead of zero hits.
+
+**2) Overlook feature — shipped.** "you can look over a rail and see another path further down
+below" (Lewis, verbatim). `network.js` gained `buildOverlook()`: a window punched into the main
+tube's own flattened FLOOR band (not the ceiling — reuses the existing `skylights` hole-punch
+mechanism at an angle solved to land in the "lower"/floor half of the ring, well beyond the 1.8m
+walkway deck's own footprint so the deck itself is never touched) revealing a genuinely separate,
+independently-lit lower gallery (its own curving tube, a rough walkway, 5 formations, a warm
+accent light) several metres below and further out than the main route. Deliberately placed within
+the finished-walkway-tier's own t-range (`[0.52, 0.88]`) so the existing double-sided concrete-tier
+railing is already standing right there — no bespoke railing needed. Verified: boundary-edge
+analysis of the real built tube locates the window's rim exactly where the math says it should
+(lateral offset ≈ requested fraction × local radius, at floor height, ~2.4m long along the route);
+a raycast from the main walkway down through the window hits real gallery geometry ~11m below (not
+void, not the near wall) at a y-depth matching the planned drop. A fully unobstructed screenshot
+proved elusive in the time available — nearby independently-placed formations/rubble sit right in
+the sightline for some seeds, and the free-cam's own collision cylinder (radius-based, not
+per-triangle) won't let the camera walk out to the window's own exact horizontal position to shoot
+straight down it — but the geometric/raycast evidence is solid. Open, low-priority gap: a true
+"stand right at the window and screenshot straight down it" shot for the demo/marketing page.
+
+**3) Hairpin/switchback — attempted again, found a DIFFERENT real blocker, reverted again.** Prior
+pass abandoned this after every sharp-enough parameter set made the tube self-intersect (caught by
+the ceiling-raycast test hitting 6 times instead of 1-2). This pass built `foldPathWithHairpin()`
+(heading-integration fold: the route reverses by ~130-150° over a short arc window, drops 9-14m in
+elevation, local radius clamped to a reduced constant through the fold) and FIRST validated it in
+total isolation (`test/hairpin_probe.mjs`, now removed — see below): a vertical-raycast grid over
+just the fold's own local bounding box stayed at <=2 hits/column for the parameter ranges used,
+genuinely clean. Wired into `cavern.js`/`network.js` and ran the SAME style of check against the
+real, full `generateCavern()` output (every other seeded feature present: squeezes/bulges, organ
+corridor, branches, upper tunnel, overlook) — and it failed: 4 hits/column routinely, several dozen
+columns with >2 hits. **Root cause, confirmed by direct measurement, not a guess:** the local fold
+probe only checks self-intersection NEAR the fold itself. After a ~130-150° reversal, the
+downstream continuation (the original S-curve's own wiggle, rotated into the new heading so its
+character is preserved) runs back across a large fraction of the route's remaining length —
+and for THIS generator's route geometry (the existing lateral-drift/length parameters), that
+downstream leg re-crosses the EARLIER part of the same tube somewhere far from the fold, a GLOBAL
+(whole-route) self-intersection the local probe structurally cannot see. This is a genuinely
+different failure mode than the prior pass's (that one was a purely LOCAL fold-sharpness problem;
+this one is a global path-routing problem), found this time because this pass's own probe
+methodology was more rigorous (checked the full integrated pipeline, not just an isolated synthetic
+fold), not because the fold itself is differently shaped.
+  - **What a real fix would require:** either (a) a genuine path planner that checks candidate
+    downstream routes for minimum clearance against the ALREADY-PLACED earlier tube over its ENTIRE
+    remaining length (not just locally) before committing to a fold — a real computational-geometry
+    problem (swept-volume/corridor clearance), not a parameter-tuning one; or (b) forcing the
+    post-fold leg far enough laterally offset from the pre-fold route (on the order of 2x the
+    largest possible local radius, i.e. 12m+ for this generator's grand-bulge ceiling) for its ENTIRE
+    remaining length, which stops reading as a tight "hairpin" and starts reading as a wide loop,
+    and would also risk new collisions with this seed's own branches/organ-corridor/upper-tunnel/
+    overlook (all placed assuming the main route stays within a modest corridor). Neither is a
+    same-pass fix; reverted cleanly (`network.js`'s hairpin planning, `passage.js`'s
+    `foldPathWithHairpin`, and `cavern.js`'s wiring all removed — diff-clean, nothing partially
+    shipped) rather than ship a geometry regression. `npm test` confirmed 59/59 both before and
+    after the revert; the probe scripts themselves were throwaway diagnostics, deleted rather than
+    committed since they described a feature that didn't ship.
+
 
