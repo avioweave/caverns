@@ -392,7 +392,18 @@ export function generateCavern(seed, opts = {}) {
   const lights = [...washLights];
   const heroRigs = [];
   const switches = [];
+  // Real show-cave lighting varies by AREA, not just by fixture (Lewis: "there are
+  // feelings of how the light affects the cavern") — give the two named chambers a
+  // genuinely distinct mood instead of every hero rig using the same warm amber
+  // key/fill/rim: the first chamber (near the still pond) reads cool blue-green, like
+  // light filtered through damp rock near water; the second (near the pressurized
+  // seep) keeps the warm torch-pool amber the rig already defaulted to.
+  const CHAMBER_MOODS = [
+    { keyColor: 0x8fd6e0, fillColor: 0x3a5b66, rimColor: 0xbfe6ea, accentColor: 0x9fd9e0 },
+    { keyColor: 0xffb877, fillColor: 0xbcd6d2, rimColor: 0xffe9c4, accentColor: 0xffb877 },
+  ];
   for (const [index, center] of [0.28, 0.72].entries()) {
+    const mood = CHAMBER_MOODS[index];
     const highlights = formations.filter(f => Math.floor(f.userData.t * 2) === index).slice(0, 3);
     if (!highlights.length) continue;
     const fixtures = highlights.map((formation, hi) => {
@@ -406,19 +417,21 @@ export function generateCavern(seed, opts = {}) {
       if (hi === 0) {
         // Hero formation: real 3-point rig, aimed from the walkway toward the formation.
         const approach = target.clone().sub(deckPointAt(t));
-        const rig = makeHeroLightRig(target, approach, {});
+        const rig = makeHeroLightRig(target, approach, {
+          keyColor: mood.keyColor, fillColor: mood.fillColor, rimColor: mood.rimColor,
+        });
         group.add(rig.group);
         heroRigs.push(rig);
         rig.group.userData.t = t;
         return {
           group: rig.group,
           light: rig.key,
-          color: 0xffb877,
+          color: mood.accentColor,
           get isOn() { return rig.isOn; },
           setOn: rig.setOn,
         };
       }
-      const fixture = makeCaveLight(lightRand, fixturePos, target, { intensity: 24, castShadow: false });
+      const fixture = makeCaveLight(lightRand, fixturePos, target, { intensity: 24, castShadow: false, color: mood.accentColor });
       fixture.group.userData.t = formation.userData.t;
       group.add(fixture.group);
       return fixture;

@@ -228,6 +228,39 @@ export function buildUpperTunnel(rand, plan, main) {
   });
   group.add(shaft);
 
+  // Visible light shaft: a soft, additive-blended cone of "light" falling from the
+  // oculus down onto the main tube's floor below — Lewis's own words, "there are
+  // feelings of how the light affects the cavern": the real hole in the ceiling
+  // (passage.js skylights) is genuinely explorable geometry, but without a visible
+  // beam it reads as just a dark gap rather than daylight/lamp-light spilling down.
+  // Purely decorative (no collision, no shadow casting — cheap on this project's
+  // SwiftShader/software-rendering baseline per AUDIT.md's lighting cost notes).
+  const beamHeight = mainCeilingY - (p0.y - main.floorDepth * 0.2);
+  const beamTopRadius = shaftRadius * 0.85;
+  const beamBottomRadius = shaftRadius * 2.1;
+  const beamGeom = new THREE.CylinderGeometry(beamTopRadius, beamBottomRadius, beamHeight, 16, 1, true);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3d6,
+    transparent: true,
+    opacity: 0.1,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const beam = new THREE.Mesh(beamGeom, beamMat);
+  beam.position.set(p0.x, mainCeilingY - beamHeight / 2, p0.z);
+  beam.userData.lightShaft = true;
+  group.add(beam);
+
+  // A real warm point light riding partway down the shaft, so the beam's visual cone
+  // is backed by actual illumination spilling onto the main tube's floor/walls below —
+  // always on (daylight/lamp-light through the oculus, not a tour-mode fixture).
+  const shaftLight = new THREE.PointLight(0xfff3d6, 12, 9, 1.8);
+  shaftLight.position.set(p0.x, mainCeilingY - beamHeight * 0.3, p0.z);
+  shaftLight.castShadow = false;
+  group.add(shaftLight);
+
   // Upper tunnel: its own curving passage, parallel-ish above the main route, with its
   // own independent wiggle (curveAmp/curveFreq from the plan) so it reads as a genuinely
   // different passage, not a copy-pasted main tube lifted in Y.
