@@ -1,7 +1,7 @@
 import * as T from 'three'
 
 // A library owns its textures and materials. Use a separate library per unloadable zone.
-export async function openLibrary({ root = new URL('../', import.meta.url), size = 1024 } = {}) {
+export async function openLibrary({ root = new URL('../', import.meta.url), size = 512 } = {}) {
   const base = new URL(root, document.baseURI)
   const res = await fetch(new URL('catalog.json', base))
   if (!res.ok) throw Error('Catalog unavailable: ' + res.status)
@@ -42,7 +42,7 @@ export async function openLibrary({ root = new URL('../', import.meta.url), size
     } = {},
   ) {
     const spec = catalog.find((c) => c.id === id)
-    if (!spec || ![256, 1024].includes(tier)) throw Error('Unknown material or tier: ' + id + ' ' + tier)
+    if (!spec || ![256, 512].includes(tier)) throw Error('Unknown material or tier: ' + id + ' ' + tier)
     const [map, n, orm] = await Promise.all(['base', 'normal', 'orm'].map((k) => load(id, k, tier)))
     const m = new T.MeshStandardMaterial({
       map,

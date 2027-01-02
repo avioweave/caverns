@@ -140,7 +140,7 @@ async function show(id) {
   const entries = await Promise.all(
     keys.map(async (k) => {
       const tier =
-        sample || ['limestone', 'fluted-calcite', 'scallops', 'pick-scars'].includes(k) ? 1024 : 256
+        sample || ['limestone', 'fluted-calcite', 'scallops', 'pick-scars'].includes(k) ? 512 : 256
       const tag = k + tier + (sample ? 'sample' : 'scene')
       if (!shared.has(tag))
         shared.set(
@@ -360,9 +360,7 @@ function grid() {
     b.innerHTML =
       '<img loading="lazy" alt="' +
       c.id +
-      '" src="./maps/' +
-      (file === 'height.png' ? 1024 : 256) +
-      '/' +
+      '" src="./maps/256/' +
       c.id +
       '/' +
       file +
