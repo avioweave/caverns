@@ -150,10 +150,6 @@ export function generateCavern(seed, opts = {}) {
   const organBranchT = 0.74; // reserved: the organ's own side corridor (see below)
   const netPlan = isMain ? planNetwork(networkRand, { reservedT: [organBranchT] }) : { branches: [], upperTunnel: null };
 
-  const mainHelpers = { floorPointAt, acrossAt, headingAt, tangentXZAt, curve, floorDepth };
-  const upperTunnelRand = mulberry32(mixSeed(baseSeed, 'upperTunnel'));
-  const upperTunnel = isMain ? buildUpperTunnel(upperTunnelRand, netPlan.upperTunnel, mainHelpers) : null;
-
   // --- passage radius profile: genuinely dramatic per-seed width/height variety ---
   // Lewis's own words: "caverns are at odd shapes. sometimes very cramped, other
   // times they wind back ... there are feelings of how the light affects the
@@ -163,10 +159,17 @@ export function generateCavern(seed, opts = {}) {
   // one grand bulge on top, kept clear of every other seeded layout decision
   // (the two named chambers, the organ branch mouth, every side-branch mouth, the
   // upper-tunnel oculus) so a squeeze/bulge never collides with those features.
+  // Computed BEFORE mainHelpers/buildUpperTunnel/buildBranch below — they all need
+  // the REAL radius at a given t to place a branch mouth/oculus flush against the
+  // actual built wall, not the old flat defaultPassageRadiusFn's now-wrong guess.
   const radiusProfileRand = mulberry32(mixSeed(baseSeed, 'radiusProfile'));
   const radiusAvoidT = [0.28, 0.72, organBranchT, ...netPlan.branches.map((b) => b.t)];
   if (netPlan.upperTunnel) radiusAvoidT.push(netPlan.upperTunnel.t);
   const radiusFn = makeVariedPassageRadiusFn(radiusProfileRand, { avoidT: radiusAvoidT });
+
+  const mainHelpers = { floorPointAt, acrossAt, headingAt, tangentXZAt, curve, floorDepth, radiusFn };
+  const upperTunnelRand = mulberry32(mixSeed(baseSeed, 'upperTunnel'));
+  const upperTunnel = isMain ? buildUpperTunnel(upperTunnelRand, netPlan.upperTunnel, mainHelpers) : null;
 
   // --- main passage mesh, NOW built with the upper tunnel's real ceiling hole --
   const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));

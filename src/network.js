@@ -91,14 +91,15 @@ function branchRadiusFn(kind, roomShape, roomRadius) {
  */
 export function buildBranch(rand, plan, main) {
   const group = new THREE.Group();
-  const mainRadiusAtT = defaultPassageRadiusFn(plan.t);
+  const mainRadiusFn = main.radiusFn ?? defaultPassageRadiusFn;
+  const mainRadiusAtT = mainRadiusFn(plan.t);
   const mouth = main.floorPointAt(plan.t, plan.side * (mainRadiusAtT * 0.82));
   const across = main.acrossAt(plan.t);
   const heading = main.headingAt(plan.t);
 
   let endPoint;
   if (plan.kind === 'loop') {
-    const mainRadiusAtLoop = defaultPassageRadiusFn(plan.loopBackT);
+    const mainRadiusAtLoop = mainRadiusFn(plan.loopBackT);
     endPoint = main.floorPointAt(plan.loopBackT, plan.side * (mainRadiusAtLoop * 0.82));
   } else {
     endPoint = mouth.clone().addScaledVector(across, plan.side * plan.corridorLen);
@@ -202,7 +203,8 @@ export function buildUpperTunnel(rand, plan, main) {
   const group = new THREE.Group();
   const mainCurve = main.curve;
   const p0 = mainCurve.getPointAt(plan.t);
-  const mainRadius = defaultPassageRadiusFn(plan.t);
+  const mainRadiusFn = main.radiusFn ?? defaultPassageRadiusFn;
+  const mainRadius = mainRadiusFn(plan.t);
   const mainCeilingY = p0.y + mainRadius * 0.92;
   const shaftRadius = Math.max(0.55, mainRadius * 0.38);
   const upperFloorY = mainCeilingY + plan.shaftHeight;
