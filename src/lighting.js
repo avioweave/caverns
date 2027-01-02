@@ -68,6 +68,45 @@ export function makeCaveLight(rand, position, target, opts = {}) {
 }
 
 /**
+ * A low-intensity, omnidirectional "wall wash" fill fixture: real show-cave tunnels keep
+ * walls lit CONTINUOUSLY between the big hero/formation fixtures (a tourist cave is never
+ * actually pitch-black between highlights) via small low-wattage utility lamps along the
+ * route. This is exactly that: cheap to place densely (no target/aim needed, no shadow
+ * map), explicitly meant to prevent the walls between formation-anchored fixtures — and
+ * the dark seam right at a chained segment's own t=0 connection point — from reading as
+ * void. See cavern.js's wash-light placement loop for how density/spacing is chosen.
+ * @param {() => number} rand
+ * @param {THREE.Vector3} position
+ * @param {object} [opts]
+ * @param {number} [opts.intensity=5]
+ * @param {number} [opts.distance=6.5]
+ * @param {number} [opts.decay=1.7]
+ */
+export function makeWallWash(rand, position, opts = {}) {
+  const color = opts.color ?? randPick(rand, ACCENT_COLORS);
+  const intensity = opts.intensity ?? 5;
+  const distance = opts.distance ?? 6.5;
+  const decay = opts.decay ?? 1.7;
+
+  const light = new THREE.PointLight(color, intensity, distance, decay);
+  light.position.copy(position);
+  light.castShadow = false;
+
+  const fixture = {
+    group: light,
+    light,
+    color,
+    isOn: true,
+    setOn(value) {
+      fixture.isOn = value;
+      light.intensity = value ? intensity : 0;
+    },
+  };
+  light.userData.fixture = fixture;
+  return fixture;
+}
+
+/**
  * A wall-mounted light switch prop: a small plate + lever that visually flips and
  * drives a callback (normally toggling one or more makeCaveLight() fixtures).
  *

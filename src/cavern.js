@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mulberry32, hashSeed, mixSeed, randRange, randPick } from './rng.js';
 import { makePassage, defaultPassageRadiusFn } from './passage.js';
-import { makeStalactite, makeStalagmite, makeColumn, makeFlowstone, makeDrapery } from './formations.js';
+import { makeStalactite, makeStalagmite, makeColumn, makeFlowstone, makeDrapery, makeFloorApron, makeRubble } from './formations.js';
 import { makeConcreteWalkway, makeRoughWalkway, buildWalkwayRibbon, buildRailing } from './walkway.js';
-import { makeCaveLight, wireSwitchToFixtures, makeHeroLightRig } from './lighting.js';
+import { makeCaveLight, wireSwitchToFixtures, makeHeroLightRig, makeWallWash } from './lighting.js';
 import { makeStillPond, makePressurizedSeep } from './water.js';
 import { makeEntryway } from './entryway.js';
 import { makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
@@ -191,6 +191,41 @@ export function generateCavern(seed, opts = {}) {
   const finishedWalkway = makeConcreteWalkway(walkwayRand, finishedPts, { width: finishedWidth });
   group.add(roughWalkway, finishedWalkway);
 
+  // --- wall-wash fill lights: keep the tunnel walls continuously lit --------------
+  // Real complaint this fixes: the passage shell is real geometry, but between the
+  // formation-anchored fixtures it went dark enough to read as a black void instead of
+  // continuous enclosed rock — and at a chained-segment splice (walkT crossing t=1 into
+  // a fresh segment's own t=0), there was no fixture at all until the first formation,
+  // leaving a visible dark dip right at the seam. Low-wattage omnidirectional fill
+  // fixtures placed evenly down BOTH walls (including one pinned very close to t=0, the
+  // exact connection point) close both gaps without touching the hero/formation rig
+  // system above. Intensity/distance are tuned low so they read as ambient fill, not as
+  // new hero highlights.
+  const washRand = mulberry32(mixSeed(baseSeed, 'wallwash'));
+  const washLights = [];
+  // Real PERFORMANCE constraint (see AUDIT.md): every extra THREE light is a real
+  // per-fragment cost under this project's SwiftShader/software-rendering baseline, and
+  // every extra mesh is a draw call — tuned low-count/low-poly on purpose so this reads
+  // as "never fully black" coverage without tanking frame time on the default demo.
+  const washSpacing = 8; // metres between wash fixtures along one wall
+  const washSteps = Math.max(6, Math.round(length / washSpacing));
+  for (let i = 0; i <= washSteps; i++) {
+    // First fixture sits right at the segment's own t=0 (the splice seam) rather than
+    // some margin in, so a freshly-spliced segment is never dark at its own connection
+    // point; remaining fixtures are evenly spaced out to just short of t=1 (the NEXT
+    // segment supplies its own seam fixture there).
+    const t = THREE.MathUtils.clamp(i === 0 ? 0.012 : i / (washSteps + 0.5), 0.012, 0.97);
+    const side = i % 2 === 0 ? -1 : 1;
+    const radius = defaultPassageRadiusFn(t);
+    const pos = floorPointAt(t, side * radius * 0.82);
+    pos.y += 1.5;
+    const wash = makeWallWash(washRand, pos, { intensity: 5.5, distance: 6.5, decay: 1.7 });
+    wash.group.userData.t = t;
+    wash.group.userData.wallWash = true;
+    group.add(wash.group);
+    washLights.push(wash);
+  }
+
   // Reserve the first five slots so even small layouts have a real polished
   // stalagmite and a representative mix. Keep the path and water clear.
   const rand = mulberry32(mixSeed(baseSeed, 'formations'));
@@ -246,21 +281,53 @@ export function generateCavern(seed, opts = {}) {
       mesh.position.copy(top);
       mesh.position.y += 0.12;
     } else if (kind === 'stalagmite') {
+      const baseRadius = randRange(rand, 0.22, 0.34);
       mesh = makeStalagmite(rand, {
         height: touchPolished ? 1.42 : randRange(rand, 0.6, 1.8),
-        baseRadius: randRange(rand, 0.22, 0.34), tipRadius: randRange(rand, 0.04, 0.09), touchPolished,
+        baseRadius, tipRadius: randRange(rand, 0.04, 0.09), touchPolished,
       });
       mesh.position.copy(base);
+      // Floor-merge apron: closes the visible gap where the formation's perfectly
+      // radial base ring used to sit on top of a separate flat floor mesh.
+      const apron = makeFloorApron(rand, { radius: baseRadius * 1.9, height: baseRadius * 0.55 });
+      apron.position.copy(base);
+      apron.position.y += 0.01;
+      group.add(apron);
     } else {
+      const bottomRadius = 0.38;
       mesh = makeColumn(rand, {
         height: ceilingAt(base).y - base.y + 0.18, waistRadius: randRange(rand, 0.1, 0.2),
-        waistAt: randRange(rand, 0.35, 0.65), bottomRadius: 0.38, topRadius: 0.34,
+        waistAt: randRange(rand, 0.35, 0.65), bottomRadius, topRadius: 0.34,
       });
       mesh.position.copy(base);
+      const apron = makeFloorApron(rand, { radius: bottomRadius * 1.7, height: bottomRadius * 0.45 });
+      apron.position.copy(base);
+      apron.position.y += 0.01;
+      group.add(apron);
     }
     mesh.userData.t = t;
     group.add(mesh);
     formations.push(mesh);
+  }
+
+  // --- incidental small-scale rock/rubble detail between the big named formations ---
+  // The big stalactite/stalagmite/column/flowstone/drapery props read as isolated
+  // "planted" objects floating in open floor space between them — scatter small loose
+  // rock clusters across that gap so the floor itself reads as real weathered cave
+  // floor, not empty ground around a handful of props.
+  const rubbleRand = mulberry32(mixSeed(baseSeed, 'rubble'));
+  const rubbleCount = Math.max(6, Math.round(formationCount * 0.8));
+  for (let i = 0; i < rubbleCount; i++) {
+    const t = randRange(rubbleRand, 0.03, 0.97);
+    const side = rubbleRand() < 0.5 ? -1 : 1;
+    const radius = defaultPassageRadiusFn(t);
+    const lateral = side * randRange(rubbleRand, 1.5, Math.max(1.6, radius * 0.88));
+    const pos = floorPointAt(t, lateral);
+    pos.y -= 0.03;
+    const cluster = makeRubble(rubbleRand, { spread: randRange(rubbleRand, 0.3, 0.6) });
+    cluster.position.copy(pos);
+    cluster.userData.t = t;
+    group.add(cluster);
   }
 
   const waterRand = mulberry32(mixSeed(baseSeed, 'water'));
@@ -292,7 +359,7 @@ export function generateCavern(seed, opts = {}) {
   // Two of the six now get a full 3-point "hero" rig (key/fill/rim) instead of a flat
   // single spot, per real show-cave lighting-design practice (see AUDIT.md).
   const lightRand = mulberry32(mixSeed(baseSeed, 'lighting'));
-  const lights = [];
+  const lights = [...washLights];
   const heroRigs = [];
   const switches = [];
   for (const [index, center] of [0.28, 0.72].entries()) {

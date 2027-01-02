@@ -125,7 +125,10 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0d10);
-scene.add(new THREE.AmbientLight(0xfff1e3, 0.35));
+// Bumped from 0.35: underground walls between the tour's own wall-wash/hero fixtures
+// still read as too dark without a bit more omnidirectional fill (see cavern.js's
+// wall-wash fixtures for the real per-segment fix; this is just the demo's own global floor).
+scene.add(new THREE.AmbientLight(0xfff1e3, 0.48));
 const sun = new THREE.DirectionalLight(0xfff6e7, 1.1);
 sun.position.set(10, 20, -10);
 sun.castShadow = true;

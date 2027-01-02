@@ -284,6 +284,74 @@ function mineralSheet(type, pointAt) {
   return mesh;
 }
 
+/**
+ * A low, flattened rock mound that merges a stalagmite/column's perfectly radial base
+ * ring into the surrounding cave floor, so there's no visible gap/seam where the
+ * formation "floats" on top of a separate flat floor mesh — real drip formations build
+ * up a wider skirt of deposited calcite/debris right at their own base.
+ * @param {() => number} rand
+ * @param {object} [opts]
+ * @param {number} [opts.radius=0.4] mound footprint radius, should exceed the formation's own base radius
+ * @param {number} [opts.height=0.12] mound height above the floor
+ */
+export function makeFloorApron(rand, opts = {}) {
+  const { radius = 0.4, height = 0.12 } = opts;
+  const geom = new THREE.IcosahedronGeometry(radius, 2);
+  const { position } = geom.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const p = new THREE.Vector3().fromBufferAttribute(position, i);
+    const bump = 1 + 0.18 * (rand() - 0.5);
+    p.x *= bump;
+    p.z *= bump;
+    p.y *= (height / radius) * (0.85 + 0.3 * (rand() - 0.5));
+    if (p.y < 0) p.y *= 0.35; // keep most of the mound proud of the floor; a slight skirt dips below
+    position.setXYZ(i, p.x, p.y, p.z);
+  }
+  geom.computeVertexNormals();
+  const mat = naturalFormationMaterial();
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.userData.formationType = 'floor-apron';
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * A small cluster of loose, irregular rock/rubble lumps on the cave floor — incidental
+ * small-scale detail meant to fill the gaps BETWEEN the big named formations (stalagmite/
+ * stalactite/column/flowstone/drapery) so the passage reads as a real weathered floor
+ * rather than isolated props floating in open space between them.
+ * @param {() => number} rand
+ * @param {object} [opts]
+ * @param {number} [opts.count] number of individual rocks in the cluster (3-7 default)
+ * @param {number} [opts.spread=0.5] cluster footprint radius, metres
+ */
+export function makeRubble(rand, opts = {}) {
+  const { count = Math.round(randRange(rand, 2, 5)), spread = 0.5 } = opts;
+  const group = new THREE.Group();
+  const mat = naturalFormationMaterial();
+  for (let i = 0; i < count; i++) {
+    const r = randRange(rand, 0.04, 0.14);
+    const geom = new THREE.IcosahedronGeometry(r, 0);
+    const { position } = geom.attributes;
+    for (let v = 0; v < position.count; v++) {
+      const p = new THREE.Vector3().fromBufferAttribute(position, v);
+      p.multiplyScalar(1 + 0.3 * (rand() - 0.5));
+      p.y *= 0.6; // a loose rock sits flatter/wider than a clean sphere
+      position.setXYZ(v, p.x, p.y, p.z);
+    }
+    geom.computeVertexNormals();
+    const rock = new THREE.Mesh(geom, mat);
+    const ang = rand() * Math.PI * 2;
+    const dist = randRange(rand, 0, spread);
+    rock.position.set(Math.cos(ang) * dist, r * 0.45, Math.sin(ang) * dist);
+    rock.rotation.y = rand() * Math.PI * 2;
+    rock.castShadow = rock.receiveShadow = true;
+    group.add(rock);
+  }
+  group.userData.formationType = 'rubble';
+  return group;
+}
+
 /** A broad wall deposit with ribbed cascades and a terraced apron toward +Z. */
 export function makeFlowstone(rand, opts = {}) {
   const { width = 2.8, height = 2, depth = 0.8, wallZ = () => 0 } = opts;
