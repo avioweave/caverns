@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32, hashSeed, mixSeed, randRange, randPick } from './rng.js';
-import { makePassage, defaultPassageRadiusFn } from './passage.js';
+import { makePassage, makeVariedPassageRadiusFn } from './passage.js';
 import { makeStalactite, makeStalagmite, makeColumn, makeFlowstone, makeDrapery, makeFloorApron, makeRubble } from './formations.js';
 import { makeConcreteWalkway, makeRoughWalkway, buildWalkwayRibbon, buildRailing } from './walkway.js';
 import { makeCaveLight, wireSwitchToFixtures, makeHeroLightRig, makeWallWash } from './lighting.js';
@@ -154,6 +154,20 @@ export function generateCavern(seed, opts = {}) {
   const upperTunnelRand = mulberry32(mixSeed(baseSeed, 'upperTunnel'));
   const upperTunnel = isMain ? buildUpperTunnel(upperTunnelRand, netPlan.upperTunnel, mainHelpers) : null;
 
+  // --- passage radius profile: genuinely dramatic per-seed width/height variety ---
+  // Lewis's own words: "caverns are at odd shapes. sometimes very cramped, other
+  // times they wind back ... there are feelings of how the light affects the
+  // cavern." defaultPassageRadiusFn alone only ever produces the same two named
+  // chamber bulges — makeVariedPassageRadiusFn layers real cramped squeezes (low
+  // ceiling, narrow enough the walkway rail nearly brushes both walls) and at least
+  // one grand bulge on top, kept clear of every other seeded layout decision
+  // (the two named chambers, the organ branch mouth, every side-branch mouth, the
+  // upper-tunnel oculus) so a squeeze/bulge never collides with those features.
+  const radiusProfileRand = mulberry32(mixSeed(baseSeed, 'radiusProfile'));
+  const radiusAvoidT = [0.28, 0.72, organBranchT, ...netPlan.branches.map((b) => b.t)];
+  if (netPlan.upperTunnel) radiusAvoidT.push(netPlan.upperTunnel.t);
+  const radiusFn = makeVariedPassageRadiusFn(radiusProfileRand, { avoidT: radiusAvoidT });
+
   // --- main passage mesh, NOW built with the upper tunnel's real ceiling hole --
   const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
   // tubularSegments/radialSegments are caller-overridable (default 120/32, identical to
@@ -169,11 +183,12 @@ export function generateCavern(seed, opts = {}) {
   // requires the real per-vertex bumpy surface, not an analytic approximation).
   const passage = makePassage(passageRand, pathPoints, {
     floorDepth,
+    radiusFn,
     tubularSegments: opts.tubularSegments ?? 120,
     radialSegments: opts.radialSegments ?? 32,
     skylights: isMain ? [upperTunnel.skylight] : [],
   });
-  passage.userData.radiusFn = defaultPassageRadiusFn;
+  passage.userData.radiusFn = radiusFn;
   group.add(passage);
 
   function ceilingAt(base) {
@@ -216,7 +231,7 @@ export function generateCavern(seed, opts = {}) {
     // segment supplies its own seam fixture there).
     const t = THREE.MathUtils.clamp(i === 0 ? 0.012 : i / (washSteps + 0.5), 0.012, 0.97);
     const side = i % 2 === 0 ? -1 : 1;
-    const radius = defaultPassageRadiusFn(t);
+    const radius = radiusFn(t);
     const pos = floorPointAt(t, side * radius * 0.82);
     pos.y += 1.5;
     const wash = makeWallWash(washRand, pos, { intensity: 5.5, distance: 6.5, decay: 1.7 });
@@ -243,7 +258,7 @@ export function generateCavern(seed, opts = {}) {
     if (kind === 'column' && i === 2) t = randRange(rand, 0.35, 0.39);
     if (Math.abs(t - 0.28) < 0.08) side = 1;
     if (Math.abs(t - 0.74) < 0.07) side = -1;
-    const radius = defaultPassageRadiusFn(t);
+    const radius = radiusFn(t);
     const lateral = touchPolished ? 1.32 : side * randRange(rand, 1.4, Math.max(1.45, radius * 0.64));
     const base = floorPointAt(t, lateral);
     base.y -= 0.06;
@@ -259,7 +274,7 @@ export function generateCavern(seed, opts = {}) {
       mesh = makeFlowstone(rand, {
         width: Math.min(3.6, length * 0.1), height: 2.5, depth: 1.35,
         wallZ: (x, y) => {
-          const r = defaultPassageRadiusFn(t + x / curve.getLength());
+          const r = radiusFn(t + x / curve.getLength());
           return radius - Math.sqrt(Math.max(0, r * r - (y - floorDepth - 0.24) ** 2));
         },
       });
@@ -320,7 +335,7 @@ export function generateCavern(seed, opts = {}) {
   for (let i = 0; i < rubbleCount; i++) {
     const t = randRange(rubbleRand, 0.03, 0.97);
     const side = rubbleRand() < 0.5 ? -1 : 1;
-    const radius = defaultPassageRadiusFn(t);
+    const radius = radiusFn(t);
     const lateral = side * randRange(rubbleRand, 1.5, Math.max(1.6, radius * 0.88));
     const pos = floorPointAt(t, lateral);
     pos.y -= 0.03;
@@ -431,7 +446,7 @@ export function generateCavern(seed, opts = {}) {
     const organRand = mulberry32(mixSeed(baseSeed, 'organ'));
     const branchT = organBranchT;
     const branchSide = -1;
-    const mainRadiusAtBranch = defaultPassageRadiusFn(branchT);
+    const mainRadiusAtBranch = radiusFn(branchT);
     const branchMouth = floorPointAt(branchT, branchSide * (mainRadiusAtBranch * 0.85));
     const branchAcross = acrossAt(branchT);
     const corridorLen = 4.2;
@@ -495,7 +510,7 @@ export function generateCavern(seed, opts = {}) {
     // (both TOUR-accessible), entryway building (TOUR-accessible), every branch tube and
     // the upper tunnel + its shaft (all `tourAccessible: false` — gated by a barrier).
     bounds = [
-      { type: 'tube', curve, radiusFn: defaultPassageRadiusFn, floorDepth, tourAccessible: true, label: 'main' },
+      { type: 'tube', curve, radiusFn, floorDepth, tourAccessible: true, label: 'main' },
       {
         type: 'segment',
         a: branchMouth.clone(),

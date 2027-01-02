@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { patchMaterial, HASH_GLSL, NOISE_GLSL, glsl } from '@avioweave/materials/core';
+import { randRange } from './rng.js';
 
 // Cave passage / chamber shell: a tunnel mesh built by ring-stacking cross-sections
 // along a centerline curve, same technique as formations.js but following a 3D path
@@ -132,6 +133,60 @@ export function defaultPassageRadiusFn(t) {
   const chamberB = Math.exp(-Math.pow((t - 0.72) / 0.12, 2)) * 3.0;
   const narrow = Math.sin(t * Math.PI) * 0.4; // slightly pinched at both ends
   return base + chamberA + chamberB + narrow;
+}
+
+/**
+ * Real caverns are NOT a gently-varying tube of roughly one width (Lewis's own
+ * complaint: "caverns are at odd shapes, sometimes very cramped, other times...")
+ * — build a per-seed profile layered on top of defaultPassageRadiusFn's two named
+ * chamber bulges that adds genuinely dramatic width/height swings: a few tight
+ * crawl-space SQUEEZES (low ceiling, narrow enough the walkway rail nearly brushes
+ * both walls) and at least one GRAND bulge well beyond either named chamber, all
+ * placed deterministically from the given seed so every generateCavern(seed) call
+ * reproduces the exact same shape.
+ *
+ * Clamped to a floor well above the fixed walkway width (finished tier is 1.8m
+ * wide) so a squeeze is dramatic but never lets the tube wall clip through the
+ * walkway/railing geometry.
+ *
+ * @param {() => number} rand seeded PRNG (same convention as the rest of this repo)
+ * @param {object} [opts]
+ * @param {number[]} [opts.avoidT] t-positions (e.g. named chamber centers, branch
+ *   mouths) to keep clear of — squeezes/bulges are placed away from these by at
+ *   least 0.08 in t so they don't collide with other seeded layout decisions.
+ */
+export function makeVariedPassageRadiusFn(rand, opts = {}) {
+  const avoidT = opts.avoidT ?? [0.28, 0.72];
+  const minRadius = 1.35; // floor: keeps the 1.8m-wide finished walkway clear of the wall
+
+  function pickT() {
+    for (let tries = 0; tries < 30; tries++) {
+      const t = randRange(rand, 0.1, 0.92);
+      if (avoidT.every((a) => Math.abs(t - a) > 0.09)) return t;
+    }
+    return randRange(rand, 0.1, 0.92);
+  }
+
+  const squeezeCount = 2 + Math.floor(rand() * 2); // 2-3 real cramped stretches
+  const squeezes = Array.from({ length: squeezeCount }, () => ({
+    t: pickT(),
+    depth: randRange(rand, 0.55, 0.72), // fraction of radius pinched away at the center
+    sigma: randRange(rand, 0.02, 0.035), // narrow window -> reads as a real squeeze, not a slow taper
+  }));
+
+  const grandT = pickT();
+  const grandWidth = randRange(rand, 1.8, 2.8); // extra radius at the grand bulge's peak
+  const grandSigma = randRange(rand, 0.05, 0.08);
+
+  return function variedRadiusFn(t) {
+    let r = defaultPassageRadiusFn(t);
+    for (const sq of squeezes) {
+      const falloff = Math.exp(-Math.pow((t - sq.t) / sq.sigma, 2));
+      r *= 1 - sq.depth * falloff;
+    }
+    r += grandWidth * Math.exp(-Math.pow((t - grandT) / grandSigma, 2));
+    return Math.max(minRadius, r);
+  };
 }
 
 // Real limestone show-cave walls are NOT one flat color (NPS cave-geology guides):
