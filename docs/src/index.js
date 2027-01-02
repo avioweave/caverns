@@ -44,3 +44,7 @@ export {
 export { tunedStalactiteMaterial, makeOrganNote, makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
 
 export { generateCavern } from './cavern.js';
+
+export {
+  yawBasis, computeFreeMove, applyLookDelta, shouldRequestPointerLock, shouldExitPointerLock,
+} from './freeCamera.js';

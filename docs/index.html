@@ -67,6 +67,8 @@
     <label><input type="radio" name="cam" value="organ"> Organ chamber close-up</label>
     <label><input type="radio" name="cam" value="free"> Free walk (WASD + mouse-look)</label>
     <p class="cam-hint">Want to look around? Switch to Free walk above.</p>
+    <label><input type="checkbox" id="invertY"> Invert mouse Y (look up/down)</label>
+    <label><input type="checkbox" id="invertX"> Invert mouse X (look left/right)</label>
   </fieldset>
 
   <fieldset>
@@ -117,7 +119,11 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
-import { generateCavern, makeHeadlamp } from './src/index.js';
+import {
+  generateCavern, makeHeadlamp, hashSeed, mixSeed, mulberry32,
+  computeFreeMove, applyLookDelta, shouldRequestPointerLock, shouldExitPointerLock,
+} from './src/index.js';
+import { openLibrary, formation } from './grotto-kit/src/index.js';
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -291,6 +297,64 @@ function disposeSegment(seg) {
   });
 }
 
+// --- Grotto texture/formation kit (see AUDIT.md: "Add Grotto three.js cave-asset
+// kit" landed as assets/grotto-kit/ but nothing ever imported it, and it was never
+// copied into docs/ at all, so GitHub Pages couldn't have served its maps/ even if
+// something had). Mirrored here to docs/grotto-kit/ and actually wired into the live
+// generator: real PBR wall materials swapped onto the passage tube, plus extra
+// formation() stalactite/stalagmite/column/straw props (genuinely different fluted
+// geometry from this repo's own formations.js) scattered alongside the native ones.
+// Fire-and-forget: kit loading is async (fetch + TextureLoader), so it upgrades
+// materials/adds props once ready without making generateCavern() itself async or
+// touching the chained-segment perf budget above.
+const GROTTO_WALL_IDS = ['limestone', 'basalt', 'bedding', 'chalk', 'wet-ceiling', 'scallops'];
+const GROTTO_GROWTH_IDS = ['fluted-calcite', 'onyx', 'rimstone', 'popcorn', 'moonmilk', 'gypsum', 'quartz'];
+let grottoKitPromise = null;
+function ensureGrottoKit() {
+  if (!grottoKitPromise) {
+    grottoKitPromise = openLibrary({ root: './grotto-kit/', size: 256 }).catch((e) => {
+      console.warn('Grotto kit unavailable (demo keeps its built-in cave materials):', e);
+      return null;
+    });
+  }
+  return grottoKitPromise;
+}
+const grottoMaterialCache = new Map();
+function grottoMaterial(kit, id, opts) {
+  const key = id + '|' + JSON.stringify(opts);
+  if (!grottoMaterialCache.has(key)) grottoMaterialCache.set(key, kit.material(id, opts));
+  return grottoMaterialCache.get(key);
+}
+async function applyGrottoVariety(cave, seed) {
+  const kit = await ensureGrottoKit();
+  if (!kit) return;
+  const rand = mulberry32(mixSeed(hashSeed(seed), 'grotto'));
+  const wallId = GROTTO_WALL_IDS[Math.floor(rand() * GROTTO_WALL_IDS.length)];
+  grottoMaterial(kit, wallId, { tier: 256, wet: 0.14 + rand() * 0.2 }).then((mat) => {
+    if (cave.passage) { cave.passage.material = mat; cave.passage.userData.grottoMaterial = wallId; }
+  }).catch((e) => console.warn('Grotto wall material failed to load:', e));
+  const growthId = GROTTO_GROWTH_IDS[Math.floor(rand() * GROTTO_GROWTH_IDS.length)];
+  const extraCount = cave.formations.length ? 3 + Math.floor(rand() * 3) : 0;
+  grottoMaterial(kit, growthId, { tier: 256, wet: 0.2 + rand() * 0.3 }).then((mat) => {
+    const kinds = ['stalactite', 'stalagmite', 'column', 'straw'];
+    for (let i = 0; i < extraCount; i++) {
+      const source = cave.formations[Math.floor(rand() * cave.formations.length)];
+      if (!source) continue;
+      const kind = kinds[Math.floor(rand() * kinds.length)];
+      const f = formation(mat, {
+        kind, height: 0.5 + rand() * 1.6, radius: 0.07 + rand() * 0.2,
+        seed: Math.floor(rand() * 9999),
+      });
+      f.position.copy(source.position);
+      f.position.x += (rand() - 0.5) * 0.7;
+      f.position.z += (rand() - 0.5) * 0.7;
+      f.userData.grotto = true;
+      f.userData.grottoMaterial = growthId;
+      cave.group.add(f);
+    }
+  }).catch((e) => console.warn('Grotto formation material failed to load:', e));
+}
+
 function build(seed) {
   if (cavern) disposeSegment(cavern);
   for (const seg of chain.values()) disposeSegment(seg);
@@ -301,6 +365,7 @@ function build(seed) {
   cavern.group.updateMatrixWorld(true);
   cavern.setMode(visitMode);
   window.__cavern = cavern;
+  applyGrottoVariety(cavern, seed);
   currentSegment = 0;
   walkT = 0.08;
   freePos.copy(cavern.deckPointAt(0.1));
@@ -351,6 +416,7 @@ function ensureSegment(index) {
   chain.set(index, seg);
   scene.add(seg.group);
   seg.group.updateMatrixWorld(true);
+  applyGrottoVariety(seg, `${document.getElementById('seedInput').value || 'default'}-seg${index}`);
   // Bound memory: dispose segments that are two or more behind the current one,
   // but never the segment-0 object (it owns the UI's switches/organ/bounds).
   for (const [i, old] of chain) {
@@ -390,13 +456,35 @@ let freeSpeedMul = 1.0; // mouse-wheel adjustable, clamped below
 const freeKeys = new Set();
 const freeHint = document.getElementById('freeHint');
 const freeSpeedLabel = document.getElementById('freeSpeedLabel');
+const invertYBox = document.getElementById('invertY');
+const invertXBox = document.getElementById('invertX');
+// Persist the axis-flip setting (bug #4) across reloads, same convenience as any other
+// small UI preference — harmless if localStorage is unavailable (private browsing etc).
+try {
+  invertYBox.checked = localStorage.getItem('caverns-invertY') === '1';
+  invertXBox.checked = localStorage.getItem('caverns-invertX') === '1';
+} catch { /* ignore */ }
+invertYBox.addEventListener('change', () => {
+  try { localStorage.setItem('caverns-invertY', invertYBox.checked ? '1' : '0'); } catch { /* ignore */ }
+});
+invertXBox.addEventListener('change', () => {
+  try { localStorage.setItem('caverns-invertX', invertXBox.checked ? '1' : '0'); } catch { /* ignore */ }
+});
 
 function updateFreeSpeedLabel() {
   if (freeSpeedLabel) freeSpeedLabel.textContent = `${freeSpeedMul.toFixed(1)}×`;
 }
 
+// Bug #2 fix: only request the lock when we're not already locked to this canvas (the
+// old code called requestPointerLock() unconditionally on every click while in free
+// mode, including while already locked). Swallow a rejected lock promise instead of
+// letting it surface as an unhandled rejection — a request made during the browser's
+// brief post-unlock cooldown throws, and retrying on the NEXT click is the correct
+// behavior, not an error.
 canvas.addEventListener('click', () => {
-  if (mode === 'free') canvas.requestPointerLock?.();
+  if (shouldRequestPointerLock(mode, document.pointerLockElement, canvas)) {
+    canvas.requestPointerLock?.()?.catch?.(() => {});
+  }
 });
 // Mouse wheel: wheel up (negative deltaY) = faster, wheel down = slower. Standard
 // FPS/editor convention, clamped to a sane range, shown in the free-walk hint so it's
@@ -413,9 +501,11 @@ document.addEventListener('pointerlockchange', () => {
 });
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
-  freeYaw -= e.movementX * 0.0022;
-  freePitch -= e.movementY * 0.0022;
-  freePitch = THREE.MathUtils.clamp(freePitch, -Math.PI / 2 + 0.05, Math.PI / 2 - 0.05);
+  const next = applyLookDelta({ yaw: freeYaw, pitch: freePitch }, e.movementX, e.movementY, {
+    invertX: invertXBox.checked, invertY: invertYBox.checked,
+  });
+  freeYaw = next.yaw;
+  freePitch = next.pitch;
 });
 window.addEventListener('keydown', (e) => {
   freeKeys.add(e.code);
@@ -502,13 +592,8 @@ function updateFreeCamera(dt) {
   camera.rotation.order = 'YXZ';
   camera.rotation.set(freePitch, freeYaw, 0);
   const speed = (freeKeys.has('ShiftLeft') ? 6.5 : 3.2) * freeSpeedMul;
-  const forward = new THREE.Vector3(Math.sin(freeYaw), 0, Math.cos(freeYaw));
-  const right = new THREE.Vector3(forward.z, 0, -forward.x);
-  const move = new THREE.Vector3();
-  if (freeKeys.has('KeyW') || freeKeys.has('ArrowUp')) move.add(forward);
-  if (freeKeys.has('KeyS') || freeKeys.has('ArrowDown')) move.sub(forward);
-  if (freeKeys.has('KeyD') || freeKeys.has('ArrowRight')) move.add(right);
-  if (freeKeys.has('KeyA') || freeKeys.has('ArrowLeft')) move.sub(right);
+  const dir = computeFreeMove(freeYaw, freeKeys);
+  const move = new THREE.Vector3(dir.x, 0, dir.z);
   if (move.lengthSq() > 0) {
     move.normalize().multiplyScalar(speed * dt);
     freePos.add(move);
@@ -519,6 +604,12 @@ function updateFreeCamera(dt) {
 }
 
 function setCamera(next) {
+  // Bug #2 fix: release a held pointer lock when leaving free mode — previously nothing
+  // did this, so the lock (and its hidden-cursor mouse capture) could outlive the
+  // free-walk camera until the user escaped it manually, repeatedly.
+  if (shouldExitPointerLock(next, document.pointerLockElement, canvas)) {
+    document.exitPointerLock();
+  }
   mode = next;
   document.querySelector(`input[value="${mode}"]`).checked = true;
   controls.enabled = mode === 'orbit';

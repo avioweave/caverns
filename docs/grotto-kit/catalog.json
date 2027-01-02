@@ -1,0 +1,274 @@
+[
+  {
+    "id": "limestone",
+    "category": "wall",
+    "tileMeters": 3,
+    "reliefMM": 65,
+    "roughnessHint": 0.76,
+    "use": "Solution pockets and pale veins on passage walls"
+  },
+  {
+    "id": "bedding",
+    "category": "wall",
+    "tileMeters": 4,
+    "reliefMM": 105,
+    "roughnessHint": 0.81,
+    "use": "Horizontal beds on cliffs and ledges"
+  },
+  {
+    "id": "fluted-calcite",
+    "category": "growth",
+    "tileMeters": 1.6,
+    "reliefMM": 48,
+    "roughnessHint": 0.34,
+    "use": "Vertical flutes on organ pipes and curtains"
+  },
+  {
+    "id": "scree",
+    "category": "floor",
+    "tileMeters": 1.1,
+    "reliefMM": 45,
+    "roughnessHint": 0.86,
+    "use": "Loose angular talus below breakdown"
+  },
+  {
+    "id": "scallops",
+    "category": "wall",
+    "tileMeters": 2.2,
+    "reliefMM": 85,
+    "roughnessHint": 0.68,
+    "use": "Smooth solution hollows along a former stream"
+  },
+  {
+    "id": "basalt",
+    "category": "wall",
+    "tileMeters": 2.8,
+    "reliefMM": 100,
+    "roughnessHint": 0.84,
+    "use": "Fractured volcanic rock in lava tubes"
+  },
+  {
+    "id": "iron-seep",
+    "category": "wall",
+    "tileMeters": 2.5,
+    "reliefMM": 40,
+    "roughnessHint": 0.49,
+    "use": "Oxidized streaks below cracks"
+  },
+  {
+    "id": "wet-ceiling",
+    "category": "ceiling",
+    "tileMeters": 3,
+    "reliefMM": 70,
+    "roughnessHint": 0.26,
+    "use": "Damp fissured roof above drip points"
+  },
+  {
+    "id": "pick-scars",
+    "category": "wall",
+    "tileMeters": 1.4,
+    "reliefMM": 22,
+    "roughnessHint": 0.78,
+    "use": "Chisel cuts around widened entrances"
+  },
+  {
+    "id": "chalk",
+    "category": "wall",
+    "tileMeters": 1.8,
+    "reliefMM": 35,
+    "roughnessHint": 0.9,
+    "use": "Powdery pale deposits in dry recesses"
+  },
+  {
+    "id": "onyx",
+    "category": "growth",
+    "tileMeters": 0.85,
+    "reliefMM": 7,
+    "roughnessHint": 0.23,
+    "use": "Wavy mineral bands across cut calcite"
+  },
+  {
+    "id": "rimstone",
+    "category": "growth",
+    "tileMeters": 1.5,
+    "reliefMM": 65,
+    "roughnessHint": 0.36,
+    "use": "Terraced lips of shallow basins"
+  },
+  {
+    "id": "popcorn",
+    "category": "growth",
+    "tileMeters": 0.45,
+    "reliefMM": 19,
+    "roughnessHint": 0.74,
+    "use": "Knobby coralloid crusts on ledges"
+  },
+  {
+    "id": "moonmilk",
+    "category": "growth",
+    "tileMeters": 0.6,
+    "reliefMM": 11,
+    "roughnessHint": 0.83,
+    "use": "Fine white deposits in humid alcoves"
+  },
+  {
+    "id": "gypsum",
+    "category": "growth",
+    "tileMeters": 0.55,
+    "reliefMM": 16,
+    "roughnessHint": 0.44,
+    "use": "Fibrous pale mineral fans"
+  },
+  {
+    "id": "quartz",
+    "category": "growth",
+    "tileMeters": 0.38,
+    "reliefMM": 4,
+    "roughnessHint": 0.16,
+    "use": "Milky crystal faces with subtle inclusions"
+  },
+  {
+    "id": "clay",
+    "category": "floor",
+    "tileMeters": 2,
+    "reliefMM": 35,
+    "roughnessHint": 0.57,
+    "use": "Damp red mud alongside a stream"
+  },
+  {
+    "id": "cracked-silt",
+    "category": "floor",
+    "tileMeters": 1.6,
+    "reliefMM": 21,
+    "roughnessHint": 0.88,
+    "use": "Dried pool beds with polygonal cracks"
+  },
+  {
+    "id": "river-pebbles",
+    "category": "floor",
+    "tileMeters": 1.3,
+    "reliefMM": 58,
+    "roughnessHint": 0.32,
+    "use": "Water rounded gravel along the shore"
+  },
+  {
+    "id": "sand",
+    "category": "floor",
+    "tileMeters": 1,
+    "reliefMM": 9,
+    "roughnessHint": 0.93,
+    "use": "Rippled sand in former channels"
+  },
+  {
+    "id": "trail",
+    "category": "floor",
+    "tileMeters": 2.5,
+    "reliefMM": 32,
+    "roughnessHint": 0.82,
+    "use": "Worn compacted path with gritty edges"
+  },
+  {
+    "id": "black-silt",
+    "category": "floor",
+    "tileMeters": 2,
+    "reliefMM": 13,
+    "roughnessHint": 0.39,
+    "use": "Dark pool bottom below reflective water"
+  },
+  {
+    "id": "lampenflora",
+    "category": "biology",
+    "tileMeters": 1.2,
+    "reliefMM": 15,
+    "roughnessHint": 0.52,
+    "use": "Patchy growth only near persistent lamps"
+  },
+  {
+    "id": "moss",
+    "category": "biology",
+    "tileMeters": 0.8,
+    "reliefMM": 28,
+    "roughnessHint": 0.79,
+    "use": "Daylit entrance ledges"
+  },
+  {
+    "id": "concrete",
+    "category": "visitor",
+    "tileMeters": 2,
+    "reliefMM": 8,
+    "roughnessHint": 0.82,
+    "use": "Poured walks and stair risers"
+  },
+  {
+    "id": "broom-finish",
+    "category": "visitor",
+    "tileMeters": 1,
+    "reliefMM": 5,
+    "roughnessHint": 0.79,
+    "use": "Grooved walking surfaces and treads"
+  },
+  {
+    "id": "timber",
+    "category": "visitor",
+    "tileMeters": 1.6,
+    "reliefMM": 12,
+    "roughnessHint": 0.74,
+    "use": "Vertical boards of a weathered service door"
+  },
+  {
+    "id": "hazard-stripe",
+    "category": "visitor",
+    "tileMeters": 0.5,
+    "reliefMM": 1,
+    "roughnessHint": 0.58,
+    "use": "Worn warning paint on step edges"
+  },
+  {
+    "id": "galvanized",
+    "category": "metal",
+    "tileMeters": 0.6,
+    "reliefMM": 0.4,
+    "roughnessHint": 0.39,
+    "use": "Zinc-coated conduit and mesh"
+  },
+  {
+    "id": "rail-paint",
+    "category": "metal",
+    "tileMeters": 0.7,
+    "reliefMM": 1,
+    "roughnessHint": 0.42,
+    "use": "Chipped dark green painted handrails"
+  },
+  {
+    "id": "rust",
+    "category": "metal",
+    "tileMeters": 0.7,
+    "reliefMM": 3,
+    "roughnessHint": 0.73,
+    "use": "Oxidized gates and brackets"
+  },
+  {
+    "id": "brass",
+    "category": "metal",
+    "tileMeters": 0.16,
+    "reliefMM": 0.3,
+    "roughnessHint": 0.32,
+    "use": "Worn brass coins and latches"
+  },
+  {
+    "id": "copper",
+    "category": "metal",
+    "tileMeters": 0.22,
+    "reliefMM": 0.6,
+    "roughnessHint": 0.43,
+    "use": "Partly verdigris-covered coins and pipes"
+  },
+  {
+    "id": "rubber",
+    "category": "visitor",
+    "tileMeters": 0.45,
+    "reliefMM": 2,
+    "roughnessHint": 0.64,
+    "use": "Ribbed cable jackets and boots"
+  }
+]

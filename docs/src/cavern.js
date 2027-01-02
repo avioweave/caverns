@@ -614,6 +614,7 @@ export function generateCavern(seed, opts = {}) {
   let elapsed = 0;
   return {
     group,
+    passage,
     deckPointAt,
     acrossAt,
     headingAt,
