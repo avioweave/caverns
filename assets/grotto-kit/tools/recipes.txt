@@ -1,0 +1,34 @@
+limestone|wall|3|65|.76|625849|d7c7ac|Solution pockets and pale veins on passage walls
+bedding|wall|4|105|.81|403735|b09879|Horizontal beds on cliffs and ledges
+fluted-calcite|growth|1.6|48|.34|8f4a27|fff1cc|Vertical flutes on organ pipes and curtains
+scree|floor|1.1|45|.86|473e36|c9bcaa|Loose angular talus below breakdown
+scallops|wall|2.2|85|.68|524739|cbb99c|Smooth solution hollows along a former stream
+basalt|wall|2.8|100|.84|18191c|68666a|Fractured volcanic rock in lava tubes
+iron-seep|wall|2.5|40|.49|51271b|d89851|Oxidized streaks below cracks
+wet-ceiling|ceiling|3|70|.26|24272b|928574|Damp fissured roof above drip points
+pick-scars|wall|1.4|22|.78|625448|cec0ac|Chisel cuts around widened entrances
+chalk|wall|1.8|35|.9|a09988|f7f1dc|Powdery pale deposits in dry recesses
+onyx|growth|.85|7|.23|834122|fff0c8|Wavy mineral bands across cut calcite
+rimstone|growth|1.5|65|.36|846448|f9e4b7|Terraced lips of shallow basins
+popcorn|growth|.45|19|.74|8c7662|fff3d7|Knobby coralloid crusts on ledges
+moonmilk|growth|.6|11|.83|b4b1a6|fffdf3|Fine white deposits in humid alcoves
+gypsum|growth|.55|16|.44|766c64|fef5e4|Fibrous pale mineral fans
+quartz|growth|.38|4|.16|738799|f5fcff|Milky crystal faces with subtle inclusions
+clay|floor|2|35|.57|503426|af7451|Damp red mud alongside a stream
+cracked-silt|floor|1.6|21|.88|705039|c3a17e|Dried pool beds with polygonal cracks
+river-pebbles|floor|1.3|58|.32|363735|baaa92|Water rounded gravel along the shore
+sand|floor|1|9|.93|89694b|dec19b|Rippled sand in former channels
+trail|floor|2.5|32|.82|514233|a38d74|Worn compacted path with gritty edges
+black-silt|floor|2|13|.39|222327|62564a|Dark pool bottom below reflective water
+lampenflora|biology|1.2|15|.52|263326|96a34a|Patchy growth only near persistent lamps
+moss|biology|.8|28|.79|1b301b|94a741|Daylit entrance ledges
+concrete|visitor|2|8|.82|777772|c1bdb1|Poured walks and stair risers
+broom-finish|visitor|1|5|.79|66625e|bab5a7|Grooved walking surfaces and treads
+timber|visitor|1.6|12|.74|3c291d|a87a50|Vertical boards of a weathered service door
+hazard-stripe|visitor|.5|1|.58|252729|efb634|Worn warning paint on step edges
+galvanized|metal|.6|.4|.39|888f93|d3d9d8|Zinc-coated conduit and mesh
+rail-paint|metal|.7|1|.42|173631|466254|Chipped dark green painted handrails
+rust|metal|.7|3|.73|41271a|bd6934|Oxidized gates and brackets
+brass|metal|.16|.3|.32|916132|efc775|Worn brass coins and latches
+copper|metal|.22|.6|.43|884027|efa073|Partly verdigris-covered coins and pipes
+rubber|visitor|.45|2|.64|141417|454447|Ribbed cable jackets and boots

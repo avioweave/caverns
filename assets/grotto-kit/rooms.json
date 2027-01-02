@@ -1,0 +1,11 @@
+[
+  {"id":"organ-gallery","host":"limestone","floor":"rimstone","ceiling":"wet-ceiling","accents":["fluted-calcite","onyx"],"features":["organ","drapery","mirrorPool"],"wet":0.32,"lights":"warm grazing key, cool side fill"},
+  {"id":"sump","host":"scallops","floor":"black-silt","ceiling":"wet-ceiling","accents":["river-pebbles","rimstone"],"features":["mirrorPool"],"wet":0.75,"lights":"headlamp"},
+  {"id":"crystal-pocket","host":"limestone","floor":"scree","ceiling":"chalk","accents":["quartz","gypsum"],"features":["crystals","scatter"],"wet":0.12,"lights":"low side key"},
+  {"id":"dry-breakdown","host":"bedding","floor":"scree","ceiling":"limestone","accents":["trail","sand","cracked-silt"],"features":["scatter"],"wet":0.04,"lights":"headlamp"},
+  {"id":"drip-chamber","host":"iron-seep","floor":"clay","ceiling":"wet-ceiling","accents":["popcorn","moonmilk","fluted-calcite"],"features":["dripPair","formation"],"wet":0.48,"lights":"headlamp"},
+  {"id":"entrance","host":"limestone","floor":"trail","ceiling":"bedding","accents":["moss","clay"],"features":["wall","scatter"],"wet":0.15,"lights":"soft entrance daylight"},
+  {"id":"toured-pool","host":"limestone","floor":"black-silt","ceiling":"wet-ceiling","accents":["brass","copper","rimstone","lampenflora"],"features":["mirrorPool","scatter","fence","flood"],"wet":0.28,"lights":"concealed flood and reflected key"},
+  {"id":"service-route","host":"pick-scars","floor":"concrete","ceiling":"limestone","accents":["broom-finish","timber","rust","rail-paint","galvanized","hazard-stripe","rubber"],"features":["serviceDoor","conduit","stairs","fence","flood"],"wet":0.07,"lights":"over-door flood and tread fill"},
+  {"id":"lava-tube","host":"basalt","floor":"scree","ceiling":"basalt","accents":["iron-seep"],"features":["passage","scatter"],"wet":0.06,"lights":"headlamp"}
+]

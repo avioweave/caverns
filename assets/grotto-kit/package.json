@@ -1,0 +1,1 @@
+{"name":"grotto-cave-kit","type":"module","version":"0.1.0","private":true,"sideEffects":false,"exports":{".":"./src/index.js","./*":"./*"},"peerDependencies":{"three":"0.180.x"},"scripts":{"demo":"python3 -m http.server 8080","maps":"node tools/build.mjs"}}
