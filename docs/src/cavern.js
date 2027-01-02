@@ -156,8 +156,22 @@ export function generateCavern(seed, opts = {}) {
 
   // --- main passage mesh, NOW built with the upper tunnel's real ceiling hole --
   const passageRand = mulberry32(mixSeed(baseSeed, 'passage'));
+  // tubularSegments/radialSegments are caller-overridable (default 120/32, identical to
+  // the original hardcoded values, so every existing call site/test is unaffected) so a
+  // chained walk segment (docs/index.html's ensureSegment) can ask for a coarser passage
+  // mesh: profiling generateCavern's ~50-75ms synchronous cost (the walk-mode stall
+  // reported as "a pause ... waiting for the next section to load") showed the dominant
+  // cost isn't this mesh build itself but ceilingAt()'s per-formation/per-vertex
+  // THREE.Raycaster hits against it below — and raycast cost scales with triangle count
+  // (tubularSegments * radialSegments), so a coarser chained-segment mesh cuts both costs
+  // together without touching the raycasting logic itself (kept exact/untouched — see
+  // test/scene.test.mjs's "ceilings meet the tops of columns and stalactites" test, which
+  // requires the real per-vertex bumpy surface, not an analytic approximation).
   const passage = makePassage(passageRand, pathPoints, {
-    floorDepth, radialSegments: 32, skylights: isMain ? [upperTunnel.skylight] : [],
+    floorDepth,
+    tubularSegments: opts.tubularSegments ?? 120,
+    radialSegments: opts.radialSegments ?? 32,
+    skylights: isMain ? [upperTunnel.skylight] : [],
   });
   passage.userData.radiusFn = defaultPassageRadiusFn;
   group.add(passage);
