@@ -24,10 +24,37 @@ function smooth(t) {
   return t * t * (3 - 2 * t);
 }
 
+const SPIKE_VARIANTS = ['classic', 'classic', 'bulbous', 'fluted', 'broken'];
+/** Weighted random silhouette family — see buildSpikeGeometry's doc comment for the
+ * real-world reference behind each one. Weighted so `classic` (still a real, common
+ * shape) stays the plurality while the others show up often enough to read as genuine
+ * variety across a formation cluster. */
+function pickSpikeVariant(rand) {
+  return SPIKE_VARIANTS[Math.floor(rand() * SPIKE_VARIANTS.length)];
+}
+
 /**
  * Build a tapered, ring-stacked spike BufferGeometry along local +Y, apex at the
  * narrow end. Used directly for stalagmites (base on floor, apex up) and rotated
  * 180° about X for stalactites (base on ceiling, apex down).
+ *
+ * Shape variety ("variant"): real speleothems are NOT uniform smooth cones. Per NPS's
+ * speleothem guide (nps.gov/subjects/caves/speleothems.htm) and the Jewel Cave geology
+ * brochure (irma.nps.gov/DataStore/DownloadFile/636233), stalactites range from thin
+ * soda straws to "thick, massive pendants", some with calcite-crystal-coated ends
+ * "enlarging them to several times their own diameter" that "resemble billy clubs or
+ * bottle brushes" (the `bulbous` variant below); stalagmites spread out from splashing
+ * and take on shapes cavers describe as "broomsticks, totem poles, toadstools,
+ * beehives" (the `rounded` variant, a blunt dome top instead of a point); and visitors
+ * to any show cave see plenty of formations broken off mid-growth with a flat, roughly
+ * circular truncated tip (the `broken` variant — made genuinely flat by the end-cap fix
+ * above, not just a smaller point). `fluted` adds the pronounced vertical drip-ridge
+ * grooves real flowstone/stalactite surfaces show where water channels have etched
+ * persistent lines down the formation. Every variant also gets a randomly placed,
+ * randomly angled ONE-SIDED bulge/knuckle (not a symmetric ring lump) so no two
+ * formations are radially uniform, plus subtle growth-layer banding (a real, if subtle,
+ * geometric ripple along height, not just a texture effect) echoing the mineral-banding
+ * NPS describes in drapery/"cave bacon".
  *
  * @param {() => number} rand seeded PRNG
  * @param {object} [opts]
@@ -38,18 +65,22 @@ function smooth(t) {
  * @param {number} [opts.rings=14] number of height subdivisions
  * @param {number} [opts.bumpiness=0.22] fraction of local radius perturbed by noise
  * @param {number} [opts.lean=0.08] max horizontal drift of the apex from the base, metres
+ * @param {'classic'|'bulbous'|'fluted'|'broken'|'rounded'} [opts.variant] silhouette
+ *   family; if omitted, one is picked at random (weighted toward `classic`) from `rand`.
  * @returns {THREE.BufferGeometry}
  */
 export function buildSpikeGeometry(rand, opts = {}) {
   const {
     height = 1.4,
     baseRadius = 0.22,
-    tipRadius = 0.015,
     radialSegments = 10,
     rings = 14,
-    bumpiness = 0.22,
     lean = 0.08,
   } = opts;
+  const variant = opts.variant ?? pickSpikeVariant(rand);
+  let { tipRadius = 0.015, bumpiness = 0.22 } = opts;
+  if (variant === 'broken') tipRadius = Math.max(tipRadius, baseRadius * randRange(rand, 0.32, 0.48));
+  if (variant === 'fluted') bumpiness = Math.max(bumpiness, 0.3);
 
   const positions = [];
   const uvs = [];
@@ -64,22 +95,46 @@ export function buildSpikeGeometry(rand, opts = {}) {
   const leanDirZ = randRange(rand, -1, 1);
   const leanLen = Math.hypot(leanDirX, leanDirZ) || 1;
 
+  // One-sided bulge/knuckle: a real asymmetric feature (not a radially-uniform ring
+  // lump) — strongest for `bulbous` (the billy-club/bottle-brush look), present but
+  // subtler on every other variant so nothing is perfectly radially symmetric.
+  const bulgeAngle = rand() * Math.PI * 2;
+  const bulgeAt = randRange(rand, 0.25, variant === 'bulbous' ? 0.85 : 0.75);
+  const bulgeSigma = randRange(rand, 0.12, 0.22);
+  const bulgeStrength = variant === 'bulbous' ? randRange(rand, 0.55, 0.95) : randRange(rand, 0.08, 0.2);
+  // Growth-layer banding: a gentle geometric ripple along height (real mineral-layer
+  // banding), independent of the per-angle fluting noise above.
+  const bandFreq = randRange(rand, 5, 9);
+  const bandAmp = variant === 'fluted' ? randRange(rand, 0.05, 0.09) : randRange(rand, 0.015, 0.035);
+  const fluteGrooves = variant === 'fluted' ? Math.round(randRange(rand, 5, 8)) : 3;
+
   for (let ring = 0; ring <= rings; ring++) {
     const t = ring / rings;
     const y = t * height;
     // taper: eased toward the tip so most of the mass sits near the base, like a real
     // drip-formation that thickens with every additional layer of deposited calcite.
-    const taperT = Math.pow(t, 1.5);
+    // `rounded` blunts the very top into a dome instead of a sharp point.
+    const taperPow = variant === 'rounded' ? 2.4 : 1.5;
+    const taperT = Math.pow(t, taperPow);
     let r = baseRadius + (tipRadius - baseRadius) * taperT;
-    // slow longitudinal lump (a knuckle partway up), one per formation
-    r *= 1 + 0.15 * Math.sin(t * Math.PI * (1.5 + rand() * 0.001)) * (1 - t);
+    // slow longitudinal lump (a knuckle partway up), one per formation — symmetric,
+    // kept from the original pass as gentle base-silhouette variety.
+    r *= 1 + 0.15 * Math.sin(t * Math.PI * 1.5) * (1 - t);
+    // Growth-layer banding (geometric, visible in silhouette from the side, not just texture).
+    r *= 1 + bandAmp * Math.sin(t * bandFreq * Math.PI);
+    const edgeWindow = Math.sin(Math.PI * t); // exactly 0 at t=0 and t=1, so base/tip radii stay exact
+    const bulgeWindow = edgeWindow * Math.exp(-((t - bulgeAt) ** 2) / (2 * bulgeSigma ** 2));
     const offX = (leanDirX / leanLen) * lean * smooth(t);
     const offZ = (leanDirZ / leanLen) * lean * smooth(t);
 
     for (let seg = 0; seg <= radialSegments; seg++) {
       const theta = ((seg % radialSegments) / radialSegments) * Math.PI * 2;
-      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * 3 + anglePhase[seg % radialSegments] + t * 7);
-      const rr = Math.max(0.002, r * bump);
+      const bump = 1 + bumpiness * 0.5 * Math.sin(theta * fluteGrooves + anglePhase[seg % radialSegments] + t * 7);
+      // One-sided bulge: only the side facing bulgeAngle swells (cosine clamped to
+      // positive), which is what makes this asymmetric instead of a uniform ring lump.
+      const oneSided = Math.max(0, Math.cos(theta - bulgeAngle));
+      const bulge = 1 + bulgeStrength * bulgeWindow * oneSided;
+      const rr = Math.max(0.002, r * bump * bulge);
       const x = Math.cos(theta) * rr + offX;
       const z = Math.sin(theta) * rr + offZ;
       positions.push(x, y, z);
@@ -98,6 +153,16 @@ export function buildSpikeGeometry(rand, opts = {}) {
     }
   }
 
+  // Close both ends so this is a real solid, not an open tube: without these caps the
+  // base ring (attachment end) and the tip ring (apex, narrow but non-zero radius) were
+  // both open holes — looking up into a stalactite from underneath, or along a grazing
+  // angle past a stalagmite's tip, showed straight through to whatever was behind it.
+  // A real drip-formation has no hollow bore (that's a soda straw's job, modeled
+  // separately and deliberately left open in makeSodaStraw below).
+  const ringGridVertexCount = positions.length / 3; // before caps — the original ring-stack layout
+  addRingCap(positions, uvs, indices, 0, ringVerts, radialSegments, { x: 0, y: -1, z: 0 });
+  addRingCap(positions, uvs, indices, rings * ringVerts, ringVerts, radialSegments, { x: 0, y: 1, z: 0 });
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -105,7 +170,51 @@ export function buildSpikeGeometry(rand, opts = {}) {
   geom.computeVertexNormals();
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
+  // Exposes the original ring-stack vertex range (excluding the two cap-center vertices
+  // appended at the tail) for callers/tests that need to walk just the radial rings.
+  geom.userData.ringGridVertexCount = ringGridVertexCount;
   return geom;
+}
+
+/**
+ * Fan-triangulate a flat cap across one ring of vertices already in `positions`
+ * (adds one new center vertex at the ring's centroid, auto-winds each fan triangle so
+ * its normal points toward `outward`). Used to close the open base/tip ends of the
+ * ring-stacked spike/column geometries below.
+ * @param {number} ringStart index (in vertex units, not floats) of the ring's first vertex
+ * @param {number} ringVerts number of vertices in the ring (radialSegments + 1, last duplicates the first)
+ * @param {number} radialSegments real distinct segment count (ringVerts - 1)
+ */
+function addRingCap(positions, uvs, indices, ringStart, ringVerts, radialSegments, outward) {
+  let cx = 0, cy = 0, cz = 0;
+  for (let seg = 0; seg < radialSegments; seg++) {
+    const i = (ringStart + seg) * 3;
+    cx += positions[i]; cy += positions[i + 1]; cz += positions[i + 2];
+  }
+  cx /= radialSegments; cy /= radialSegments; cz /= radialSegments;
+  const centerIdx = positions.length / 3;
+  positions.push(cx, cy, cz);
+  uvs.push(0.5, 0.5);
+  for (let seg = 0; seg < radialSegments; seg++) {
+    const a = ringStart + seg;
+    const b = ringStart + seg + 1;
+    pushAutoTriFormation(positions, indices, centerIdx, a, b, outward);
+  }
+}
+
+/** Same auto-winding trick as walkway.js's pushAutoTri — kept local to avoid a cross-file import for one helper. */
+function pushAutoTriFormation(positions, indices, a, b, c, outward) {
+  const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+  const bx = positions[b * 3], by = positions[b * 3 + 1], bz = positions[b * 3 + 2];
+  const cx = positions[c * 3], cy = positions[c * 3 + 1], cz = positions[c * 3 + 2];
+  const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+  const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  const dot = nx * outward.x + ny * outward.y + nz * outward.z;
+  if (dot < 0) indices.push(a, c, b);
+  else indices.push(a, b, c);
 }
 
 /**
@@ -173,6 +282,14 @@ export function buildColumnGeometry(rand, opts = {}) {
     }
   }
 
+  // Close both ends (bottom flush against the floor, top flush against the ceiling).
+  // These usually sit inset into the floor/ceiling shell so they're rarely visible, but
+  // a grazing camera angle near the attachment point could otherwise see the open rim —
+  // same fix as buildSpikeGeometry above, cheap since it's one extra fan per end.
+  const ringGridVertexCount = positions.length / 3;
+  addRingCap(positions, uvs, indices, 0, ringVerts, radialSegments, { x: 0, y: -1, z: 0 });
+  addRingCap(positions, uvs, indices, rings * ringVerts, ringVerts, radialSegments, { x: 0, y: 1, z: 0 });
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -180,6 +297,7 @@ export function buildColumnGeometry(rand, opts = {}) {
   geom.computeVertexNormals();
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
+  geom.userData.ringGridVertexCount = ringGridVertexCount;
   return geom;
 }
 
@@ -237,10 +355,15 @@ export function makeStalactite(rand, opts = {}) {
   return mesh;
 }
 
-/** A stalagmite mesh (rises from the floor, apex points up). */
+/** A stalagmite mesh (rises from the floor, apex points up). Stalagmites splash-spread
+ * as they build up and commonly have a blunt, rounded top rather than a sharp point
+ * (NPS: "they generally have rounded tops instead of pointed tips [like stalactites]")
+ * — give stalagmites a real chance at the `rounded` silhouette on top of the shared
+ * variant pool, since that family is specific to how stalagmites actually grow. */
 export function makeStalagmite(rand, opts = {}) {
-  const { touchPolished = false, ...spikeOpts } = opts;
-  const geom = buildSpikeGeometry(rand, spikeOpts);
+  const { touchPolished = false, variant, ...spikeOpts } = opts;
+  const resolvedVariant = variant ?? (rand() < 0.3 ? 'rounded' : undefined);
+  const geom = buildSpikeGeometry(rand, { ...spikeOpts, variant: resolvedVariant });
   const mat = touchPolished ? touchPolishedMaterial() : naturalFormationMaterial();
   const mesh = new THREE.Mesh(geom, mat);
   mesh.userData.formationType = 'stalagmite';

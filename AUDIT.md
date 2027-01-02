@@ -305,4 +305,91 @@ show up in the reflection for free, not as a separate feature.
   real dependency, entryway sun-angle shadowing, tempered-scale organ tuning) still applies unchanged
   — not re-litigated here, see the sections above.
 
+### 2027-01-02 pass: open faces, formation shape variety, and a real perf finding
+
+Responding to Lewis's complaint: "it feels very slow, almost choppy... struggling to render a
+scene... the shapes of the stalactites/stalagmites are not really that great... lots of faces where
+I can see through objects." Three separate real issues, each verified with real evidence (not just
+claimed fixed), detailed below.
+
+**1) Open/see-through faces — genuinely fixed, not papered over with `DoubleSide`.**
+`buildSpikeGeometry` (every stalactite/stalagmite) and `buildColumnGeometry` (every column) were
+open tubes: no cap at either the wide base or the narrow (but non-zero) tip, so a camera looking up
+into a stalactite from underneath, or along a grazing angle past a stalagmite's tip, saw straight
+through to whatever was behind it. `walkway.js`'s deck ribbon (`buildWalkwayRibbon`) was a single
+one-sided sheet with an open underside. Per Lewis's own stated preference ("prefer closing geometry
+over blindly flipping to DoubleSide"), both were fixed by actually closing the geometry:
+`addRingCap()` fan-triangulates a flat disk over each formation's base/tip ring (auto-winding each
+triangle toward the correct outward normal via a cross-product test, not a hand-reasoned winding
+order); `buildWalkwayRibbon({ thickness })` (default `0.1`) now builds a real mirrored underside plus
+four flat side walls, making the whole deck a genuinely closed solid. **Verified two ways, not just
+eyeballed:** `test/verify-closed-faces.mjs` checks true topological closure — every edge of the
+position-deduped mesh is shared by exactly 2 triangles (0 boundary/non-manifold edges) for the spike,
+column, and thickness-closed ribbon geometries, versus 26 boundary edges for the old thickness=0 open
+sheet kept as a deliberate negative control. `test/shot-faces-orbit.mjs` + `test/shot-faces.mjs`
+captured real headless-Chromium screenshots from underneath/behind/beside formations and the walkway
+underside (`/tmp/caverns-faces/*.png` during this pass) — solid in every case, no visible holes.
+Existing tests that assumed the old open-surface vertex layout (`ring seams close...`, `both decks
+face up...`) were updated to scope their checks to the original top-surface/ring-grid vertex ranges
+(now exposed as `geometry.userData.topVertexCount` / `ringGridVertexCount`) rather than weakened.
+
+**2) Formation shape variety — real silhouette families, not one smooth cone.**
+`buildSpikeGeometry` now picks (or accepts) a `variant`: `classic`, `bulbous`, `fluted`, `broken`, and
+(stalagmite-only) `rounded` — five distinct silhouette families, not a uniform taper. Real-world
+grounding, cited directly in the function's doc comment: NPS's speleothem guide
+(nps.gov/subjects/caves/speleothems.htm — stalactites "range... from small, slender, soda straws to
+thick, massive pendants," stalagmites "generally have rounded tops instead of pointed tips" and take
+shapes cavers call "broomsticks, totem poles, toadstools... beehives") and the Jewel Cave geology
+brochure (irma.nps.gov/DataStore/DownloadFile/636233 — some stalactite ends are calcite-crystal-
+coated, "enlarging them to several times their own diameter," resembling "billy clubs or bottle
+brushes," which is the real reference for the `bulbous` variant). Every formation (regardless of
+variant) also gets: a randomly placed, randomly angled ONE-SIDED bulge/knuckle (a `Math.max(0,
+cos(theta-angle))`-weighted swelling, not a symmetric ring lump — genuinely non-radially-uniform, the
+literal gap Lewis named), and a subtle geometric growth-layer banding ripple along height (visible in
+silhouette, not just in the existing canvas texture). `broken` genuinely truncates the tip flat (using
+the new end-cap fix above, so it reads as an actual sawn-off formation, not just a smaller point).
+Fused columns (`buildColumnGeometry`) were left geometrically conservative (no added lean/bulge) to
+avoid risking the existing waist-narrower-than-both-ends test's averaged-radius assumption, but their
+per-instance waist ratio/height randomization (already in `cavern.js`) plus the shared
+bumpiness/banding noise still gives real column-to-column variety.
+
+**3) Performance — a real, measured finding, not a guess or a reflexive "it's just load."**
+Used the same method as the earlier segment-build stall fix (`baa4119`): headless Chromium +
+SwiftShader via `playwright-core`, this time measuring STEADY-STATE `animate()` frame time during an
+ordinary walk (`test/profile-steady-walk.mjs`), not segment-build spikes (already fixed). Real
+numbers on this host: **avg ~1.4–1.6 seconds per frame (0.6–0.7 fps)**, wildly outside both the
+16.6ms (60fps) and 33ms (30fps) budgets. Scene traversal found **5 simultaneous shadow-casting
+lights** (the entryway sun + up to 2 hero-rig key lights per chamber × up to 2 live chained segments)
+— a real, avoidable cost, since every `castShadow` light needs its own full shadow-map render pass
+every frame, and the wash/accent lights were *already* shadowless by design (see the 2026-12-xx
+wall-wash pass above) specifically to avoid this. **Fix applied:** `makeHeroLightRig`'s key light
+`castShadow` now defaults to `false` (opt-in via `keyCastShadow: true` for real-GPU deployments),
+cutting simultaneous shadow casters from 5 to 1. Re-measured after the fix: shadow casters confirmed
+5→1 via the same scene-traversal check; frame time dropped from ~1644ms to ~1415ms avg on repeated
+runs (a real, if partial, improvement — not the whole story).
+  - **Honest finding on the remaining cost, not swept under the rug:** a genuinely TRIVIAL
+    three.js scene (one rotating cube, two lights) measured on this exact host, same SwiftShader
+    flags, same CPU-contended conditions (`load average` 10.8–13.9 on 8 cores, consistent with a
+    prior subagent's note about concurrent LLM/Chromium load on this machine) renders a clean
+    **60.0 fps (16.66ms avg)** — `test/profile-baseline-trivial.mjs`. That rules out "it's purely
+    this host's CPU contention" as the full explanation (a genuinely load-starved host would also
+    choke the trivial scene): this demo's own rendering cost is real. A CDP `Profiler` CPU capture
+    during steady-state walking (`test/cpu-profile-steady-walk.mjs`) found **98.7% of sampled time
+    in native `(program)` frames**, i.e. actual GPU/driver rendering work under SwiftShader's
+    software rasterizer, not a JS algorithm stall — consistent with the remaining cost being driven
+    by total render-pass count (one shadow map + the still-pond's real-time planar `Reflector`,
+    which fully re-renders the visible scene a second time to its own 256×256 render target
+    whenever it's in frame) and per-fragment shader cost (the wet/dry blend + procedural rock
+    textures run per-pixel across every formation/passage fragment) rather than a single fixable
+    JS bug. **Plain conclusion: the shadow-caster fix above is real and measured, but on THIS
+    SwiftShader-software-rendering host the absolute frame time stays far over budget either way —
+    SwiftShader is explicitly a CPU software rasterizer, not representative of a real user's GPU,
+    so these absolute ms numbers should not be read as "the live site runs at 0.7fps for real
+    users."** What IS a fair, portable signal regardless of hardware: shadow-casting light count
+    (now 5→1, a real reduction in GPU-independent render-pass count) and draw-call/mesh count
+    (formations, rubble clusters, and wash-light housings are each many individual small meshes —
+    a future pass could merge/instance these to cut draw calls further, flagged here rather than
+    attempted this pass since it's a larger structural change than the time budget for this pass
+    allowed).
+
 

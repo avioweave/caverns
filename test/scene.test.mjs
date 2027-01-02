@@ -49,7 +49,12 @@ test('ring seams close and passage faces point inward', () => {
   const tube = buildPassageGeometry(rand, path).geometry;
   for (const [geometry, segments] of [[tube, 16], [buildSpikeGeometry(rand), 10], [buildColumnGeometry(rand), 12]]) {
     const { position, normal } = geometry.attributes;
-    for (let i = 0; i < position.count; i += segments + 1) {
+    // buildSpikeGeometry/buildColumnGeometry now close their ends with a fan cap (the
+    // open-face fix), which appends two extra centroid vertices after the ring-stack —
+    // scope this seam check to the original ring grid (ringGridVertexCount), not the
+    // post-cap position.count, so it keeps checking exactly what it always checked.
+    const gridCount = geometry.userData.ringGridVertexCount ?? position.count;
+    for (let i = 0; i + segments < gridCount; i += segments + 1) {
       const p = new THREE.Vector3().fromBufferAttribute(position, i);
       assert.deepEqual(p, new THREE.Vector3().fromBufferAttribute(position, i + segments));
       if (geometry === tube) {
@@ -134,7 +139,11 @@ test('both decks face up and meet once, each following its own local cross-secti
   for (const [i, deck] of decks.entries()) {
     const { normal, position } = deck.geometry.attributes;
     const distances = [];
-    for (let j = 0; j < position.count; j++) {
+    // The deck geometry now also includes a closed underside + side walls (the
+    // open-face fix) whose normals legitimately point down/sideways — scope this
+    // "faces up" check to the original top-surface vertices only.
+    const topCount = deck.geometry.userData.topVertexCount ?? position.count;
+    for (let j = 0; j < topCount; j++) {
       assert.ok(normal.getY(j) > 0);
       const p = new THREE.Vector3().fromBufferAttribute(position, j);
       distances.push(p.clone().sub(mid).dot(along));

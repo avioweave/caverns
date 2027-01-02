@@ -177,6 +177,17 @@ export function makeHeroLightRig(target, approachDir, opts = {}) {
   const {
     keyColor = 0xffb877, fillColor = 0xbcd6d2, rimColor = 0xffe9c4,
     keyIntensity = 30, fillIntensity = 9, rimIntensity = 14,
+    // Real measured perf data (test/profile-steady-walk.mjs, see AUDIT.md "Performance
+    // finding" section) found the key light's castShadow=true here was a genuine,
+    // measurable cost: every live hero rig (2 per chamber, up to ~4 simultaneously
+    // live across chained segments) plus the entryway sun added up to 5 simultaneous
+    // shadow-casting lights, each needing its own full shadow-map render pass every
+    // frame — on this project's SwiftShader/software-rendering baseline that is the
+    // single biggest per-frame cost in the scene, dwarfing the wash/accent lights
+    // (which were already shadowless by design). Defaulting this OFF is the real fix;
+    // it stays an opt-in parameter for anyone who wants the shadow back on faster
+    // (real GPU) hardware.
+    keyCastShadow = false,
   } = opts;
   const dir = approachDir.clone().setY(0).normalize();
   const across = new THREE.Vector3(dir.z, 0, -dir.x);
@@ -197,7 +208,7 @@ export function makeHeroLightRig(target, approachDir, opts = {}) {
     return light;
   }
 
-  const key = spot(keyColor, keyIntensity, dir.clone().multiplyScalar(-1.6).add(across.clone().multiplyScalar(0.6)).setY(1.2), true);
+  const key = spot(keyColor, keyIntensity, dir.clone().multiplyScalar(-1.6).add(across.clone().multiplyScalar(0.6)).setY(1.2), keyCastShadow);
   const fill = spot(fillColor, fillIntensity, dir.clone().multiplyScalar(-1.2).add(across.clone().multiplyScalar(-1.3)).setY(0.6), false);
   const rim = spot(rimColor, rimIntensity, dir.clone().multiplyScalar(1.4).setY(2.0), false);
 

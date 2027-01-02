@@ -544,6 +544,7 @@ build(document.getElementById('seedInput').value);
 
 // debug handles for manual camera positioning during QA — harmless in production
 window.__camera = camera;
+window.__renderer = renderer; // harmless debug handle (QA/perf instrumentation only)
 window.__controls = controls;
 window.__scene = scene;
 window.__free = { pos: freePos, setYawPitch: (y, p) => { freeYaw = y; freePitch = p; }, getSpeedMul: () => freeSpeedMul };

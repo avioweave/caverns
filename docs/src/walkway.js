@@ -67,21 +67,33 @@ export function applyWearVertexColors(geometry, opts = {}) {
  * per-vertex displaceFn(u, v) => yOffset/xzJitter hook so callers can add surface
  * detail (pickaxe facets, smooth concrete camber) without duplicating the topology.
  *
+ * When `opts.thickness` is > 0 (the default — see the face-closing fix below), the
+ * ribbon is a genuinely CLOSED solid slab: a mirrored underside plus four flat side
+ * walls (both long edges, both end caps) stitched to the top surface, rather than a
+ * single one-sided sheet. A camera that gets underneath the deck (free-walk/spelunk
+ * mode, or just looking up from a lower vantage point) used to see straight through
+ * to whatever was behind it — the classic "open-faced" bug. Closing the geometry (vs.
+ * flipping the material to THREE.DoubleSide) fixes this for real and at zero per-frame
+ * cost, since a closed solid is just more static triangles, not extra render passes.
+ *
  * @param {Array<{x:number,y:number,z:number}>} pathPoints centerline points, y = floor height there
  * @param {object} [opts]
  * @param {number} [opts.width=1.8]
  * @param {number} [opts.widthSegments=4]
  * @param {(u:number, v:number, side:number) => number} [opts.displaceY] extra y per vertex
+ * @param {number} [opts.thickness=0.1] slab thickness (metres) below the top surface;
+ *   0 keeps the old open single-sided sheet, for callers that truly don't need a solid.
  * @returns {THREE.BufferGeometry}
  */
 export function buildWalkwayRibbon(pathPoints, opts = {}) {
-  const { width = 1.8, widthSegments = 4, displaceY = () => 0 } = opts;
+  const { width = 1.8, widthSegments = 4, displaceY = () => 0, thickness = 0.1 } = opts;
   if (pathPoints.length < 2) throw new Error('buildWalkwayRibbon needs >= 2 points');
 
   const positions = [];
   const uvs = [];
   const indices = [];
   const lengthSegments = pathPoints.length - 1;
+  const topPts = []; // per-vertex {x,y,z,u,v,perpX,perpZ} for reuse by the solid-closing pass below
 
   for (let i = 0; i < pathPoints.length; i++) {
     const p = pathPoints[i];
@@ -102,6 +114,7 @@ export function buildWalkwayRibbon(pathPoints, opts = {}) {
       const y = p.y + displaceY(v, side + 0.5, side);
       positions.push(x, y, z);
       uvs.push(side + 0.5, v);
+      topPts.push({ x, y, z, tx: tx / tlen, tz: tz / tlen, perpX, perpZ });
     }
   }
 
@@ -116,13 +129,111 @@ export function buildWalkwayRibbon(pathPoints, opts = {}) {
     }
   }
 
+  const topVertexCount = positions.length / 3;
+  if (thickness > 0) {
+    closeRibbonSolid(positions, uvs, indices, topPts, { widthSegments, lengthSegments, thickness });
+  }
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   geom.computeBoundingBox();
+  // Exposes the top-surface-only vertex count (before the solid-closing underside/
+  // walls below) for callers/tests that need the walkable top surface specifically.
+  geom.userData.topVertexCount = topVertexCount;
   return geom;
+}
+
+/** Push one triangle, auto-flipping its winding so its face normal points toward `outward`. */
+function pushAutoTri(positions, uvs, indices, a, b, c, outward) {
+  const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+  const bx = positions[b * 3], by = positions[b * 3 + 1], bz = positions[b * 3 + 2];
+  const cx = positions[c * 3], cy = positions[c * 3 + 1], cz = positions[c * 3 + 2];
+  const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+  const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  const dot = nx * outward.x + ny * outward.y + nz * outward.z;
+  if (dot < 0) indices.push(a, c, b);
+  else indices.push(a, b, c);
+}
+
+/** Append a fresh (non-shared, flat-shaded) quad as two auto-wound triangles. */
+function pushQuad(positions, uvs, indices, p0, p1, p2, p3, uv0, uv1, uv2, uv3, outward) {
+  const base = positions.length / 3;
+  for (const p of [p0, p1, p2, p3]) positions.push(p.x, p.y, p.z);
+  for (const uv of [uv0, uv1, uv2, uv3]) uvs.push(uv.u, uv.v);
+  pushAutoTri(positions, uvs, indices, base, base + 1, base + 2, outward);
+  pushAutoTri(positions, uvs, indices, base, base + 2, base + 3, outward);
+}
+
+/**
+ * Close an open top-only ribbon into a solid slab: mirrored underside (offset down by
+ * `thickness`, normals auto-flipped downward) plus flat side walls on all four edges
+ * (both long rails and both end caps) so the whole deck is a real closed volume with no
+ * gap a camera can see through.
+ */
+function closeRibbonSolid(positions, uvs, indices, topPts, opts) {
+  const { widthSegments, lengthSegments, thickness } = opts;
+  const rowVerts = widthSegments + 1;
+  const topVertCount = positions.length / 3;
+
+  // Underside: duplicate every top vertex at y - thickness, reuse the top's own u/v,
+  // triangulated with the SAME winding formula as the top pass but auto-flipped so the
+  // resulting normal points down (outward for the underside).
+  const bottomBase = topVertCount;
+  for (let idx = 0; idx < topPts.length; idx++) {
+    const p = topPts[idx];
+    positions.push(p.x, p.y - thickness, p.z);
+    uvs.push(uvs[idx * 2], uvs[idx * 2 + 1]);
+  }
+  const down = { x: 0, y: -1, z: 0 };
+  for (let i = 0; i < lengthSegments; i++) {
+    for (let s = 0; s < widthSegments; s++) {
+      const a = bottomBase + i * rowVerts + s;
+      const b = a + 1;
+      const c = a + rowVerts;
+      const d = c + 1;
+      pushAutoTri(positions, uvs, indices, a, b, c, down);
+      pushAutoTri(positions, uvs, indices, b, d, c, down);
+    }
+  }
+
+  // Side walls: for every length step, stitch top edge -> bottom edge on both the
+  // s=0 (one rail) and s=widthSegments (other rail) long edges.
+  for (const s of [0, widthSegments]) {
+    for (let i = 0; i < lengthSegments; i++) {
+      const t0 = topPts[i * rowVerts + s];
+      const t1 = topPts[(i + 1) * rowVerts + s];
+      const outward = { x: t0.perpX * (s === 0 ? -1 : 1), y: 0, z: t0.perpZ * (s === 0 ? -1 : 1) };
+      pushQuad(
+        positions, uvs, indices,
+        t0, t1, { x: t1.x, y: t1.y - thickness, z: t1.z }, { x: t0.x, y: t0.y - thickness, z: t0.z },
+        { u: 0, v: 0 }, { u: 0, v: 1 }, { u: 1, v: 1 }, { u: 1, v: 0 },
+        outward,
+      );
+    }
+  }
+
+  // End caps: at i=0 (front, faces backward along -tangent) and i=lengthSegments (back,
+  // faces forward along +tangent) — stitch the full cross-section top edge to bottom.
+  for (const i of [0, lengthSegments]) {
+    const tan = topPts[i * rowVerts];
+    const outward = { x: tan.tx * (i === 0 ? -1 : 1), y: 0, z: tan.tz * (i === 0 ? -1 : 1) };
+    for (let s = 0; s < widthSegments; s++) {
+      const t0 = topPts[i * rowVerts + s];
+      const t1 = topPts[i * rowVerts + s + 1];
+      pushQuad(
+        positions, uvs, indices,
+        t0, t1, { x: t1.x, y: t1.y - thickness, z: t1.z }, { x: t0.x, y: t0.y - thickness, z: t0.z },
+        { u: 0, v: 0 }, { u: 0, v: 1 }, { u: 1, v: 1 }, { u: 1, v: 0 },
+        outward,
+      );
+    }
+  }
 }
 
 /** Simple square-post + two-rail railing running along one side of a path. */
