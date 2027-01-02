@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { randRange } from './rng.js';
+import { applyRockTexture } from './rockTexture.js';
 
 // Stalactite / stalagmite / column geometry builders.
 //
@@ -186,11 +187,17 @@ const ROCK_COLOR = 0x9a8f80;
 
 /** Base (unweathered, natural) formation material — dry mineral rock, matte. */
 export function naturalFormationMaterial() {
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: ROCK_COLOR,
     roughness: 0.92,
     metalness: 0.02,
   });
+  // Procedural diffuse + normal variegation (browns/grays/ochres + bump detail) so a
+  // formation's geometry reads as rock, not a flat single-color low-poly facet set.
+  // Repeat tuned for these formations' real scale (roughly 0.2-0.5m across): a couple
+  // of tiles per meter keeps grain visible without looking like a stretched single tile.
+  applyRockTexture(mat, { key: 'natural', seed: 11, repeatU: 3, repeatV: 4, normalScale: 0.8 });
+  return mat;
 }
 
 /**
@@ -199,12 +206,16 @@ export function naturalFormationMaterial() {
  * skin oil), glossy, with a slight warm/brown shift versus the dry natural rock.
  */
 export function touchPolishedMaterial() {
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: 0x6b5748,
     roughness: 0.22,
     metalness: 0.08,
     envMapIntensity: 1.1,
   });
+  // Same rock texture, darkened tint (decades of skin oil) and a gentler normal map —
+  // the polish smooths over surface grain somewhat but shouldn't erase it entirely.
+  applyRockTexture(mat, { key: 'natural', seed: 11, repeatU: 3, repeatV: 4, normalScale: 0.4, colorTint: 0x6b5748 });
+  return mat;
 }
 
 /**
@@ -349,6 +360,7 @@ export function makeSodaStraw(rand, opts = {}) {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xcfcab8, roughness: 0.4, metalness: 0.02, side: THREE.DoubleSide,
   });
+  applyRockTexture(mat, { key: 'natural', seed: 11, repeatU: 1, repeatV: 2, normalScale: 0.5, colorTint: 0xcfcab8 });
   const mesh = new THREE.Mesh(geom, mat);
   mesh.userData.formationType = 'soda-straw';
   mesh.userData.touchPolished = false;

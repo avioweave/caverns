@@ -9,6 +9,7 @@ import { makeEntryway } from './entryway.js';
 import { makeOrganChamber, makeStalacpipeOrgan } from './organ.js';
 import { planNetwork, buildBranch, buildUpperTunnel } from './network.js';
 import { makeBarrierGate } from './barrier.js';
+import { applyRockTexture } from './rockTexture.js';
 
 // Top-level assembler: generateCavern(seed, opts) wires every piece above into one
 // THREE.Group plus a metadata object the demo (or any host) can use to drive the UI
@@ -352,6 +353,11 @@ export function generateCavern(seed, opts = {}) {
     group.add(chamber.group);
 
     const corridorMat = new THREE.MeshStandardMaterial({ color: 0x554d46, roughness: 0.97, side: THREE.BackSide });
+    // Procedural rock diffuse+normal texture instead of the flat single color (no map
+    // in a Node/no-DOM test run: applyRockTexture no-ops and the flat color stays,
+    // which keeps every existing test untouched). Repeat tuned to the corridor's real
+    // box dimensions (2.1m x 2.5m x ~5.6m) so tiles read at a believable rock-texel scale.
+    applyRockTexture(corridorMat, { key: 'corridor', seed: 23, repeatU: 2, repeatV: 2, normalScale: 1.0, colorTint: 0x554d46 });
     const corridor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, corridorLen + chamberRadius * 0.3), corridorMat);
     const corridorMid = branchMouth.clone().addScaledVector(branchAcross, branchSide * (corridorLen / 2 + chamberRadius * 0.15));
     corridor.position.copy(corridorMid);
