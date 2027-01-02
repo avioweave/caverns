@@ -43,7 +43,17 @@ export function makeEntryway(rand, opts = {}) {
   const exterior = new THREE.Group();
   exterior.userData.part = 'exterior';
 
-  const walls = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), stoneMat());
+  // The building shell is ONE box doubling as both the exterior facade AND the
+  // interior wall surface (there's no separate inner-wall mesh) — the free-walk
+  // camera's start point (and the whole interior lobby/gift-shop) sits INSIDE this
+  // box. THREE.MeshStandardMaterial defaults to THREE.FrontSide, so the box's inner
+  // faces (normals point outward) are invisible from inside: looking toward the back
+  // wall between the two shadow-box shelving units (giftshop.js) showed pure render
+  // background straight through — a real open/missing-face bug, not a shadow. Fix:
+  // DoubleSide so the same geometry shades correctly whichever side the camera is on.
+  const wallsMat = stoneMat();
+  wallsMat.side = THREE.DoubleSide;
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), wallsMat);
   walls.position.y = height / 2;
   walls.castShadow = walls.receiveShadow = true;
   exterior.add(walls);

@@ -97,22 +97,35 @@ export function generateCavern(seed, opts = {}) {
   const pathPoints = [];
   const waypointCount = 13;
   const bendAmplitude = Math.min(5.5, length * 0.13);
-  // vbend's phase constant (+2.1) means vbend(0) isn't 0 — normalize it out so every
-  // segment's local t=0 point is EXACTLY (0,0,0), i.e. exactly `descent`/`origin`.
-  // Otherwise each chained segment's curve would start ~0.7m off from the connection
-  // point handed to it, reintroducing a small vertical seam at every splice.
-  const vbend0 = Math.sin(2.1) * (length * 0.018);
+  // vbend is enveloped by sin(t*pi) so it is EXACTLY 0 at both t=0 and t=1 for every
+  // segment, not just t=0 — a chained continuation segment's t=0 must land exactly on
+  // `descent`/`origin` (the previous segment's real t=1 point), AND its own t=1 must
+  // carry zero leftover wobble forward, or the next splice inherits a small vertical
+  // offset. Across many chained segments (the endless walk-mode tour) that per-segment
+  // leftover compounded into a steady downward drift — the camera sinking through the
+  // floor bug — even after removing the deliberate main-segment descent below. The old
+  // approach (subtracting a phase-constant vbend0) only zeroed t=0, leaving t=1 free to
+  // land anywhere depending on vFreq.
   for (let i = 0; i < waypointCount; i++) {
     const t = i / (waypointCount - 1);
     const ease = 1 - Math.exp(-t * 6);
     const bend = (Math.sin(t * Math.PI * freq1) * freqMix + Math.sin(t * Math.PI * freq2 + 1.2) * (1 - freqMix)) * bendAmplitude * ease;
-    const vbend = Math.sin(t * Math.PI * vFreq + 2.1) * (length * 0.018) - vbend0;
+    const vbend = Math.sin(t * Math.PI) * Math.sin(t * Math.PI * vFreq + 2.1) * (length * 0.018);
     // localX is the lateral wiggle (across0), localZ is the primary direction of
     // travel (forward0); both are 0 at t=0, so this segment's start always lands
     // exactly on `descent`, facing `startHeading` — see the comment above.
     const localX = t * length * 0.12 + bend;
     const localZ = t * length;
-    const localY = -t * 3.2 - Math.sin(t * Math.PI) * 1.1 + vbend;
+    // Net vertical descent only applies to the real entryway segment (segmentIndex 0),
+    // which genuinely plunges from the surface entrance down into the cave system once.
+    // A chained continuation segment (docs/index.html's endless walk-mode tour) reuses
+    // this SAME formula every time a new segment splices on — carrying a flat per-segment
+    // drop forward indefinitely compounds into the camera sinking through the floor over
+    // a long walk (the "walk-mode camera sinks" bug). Continuation segments keep only the
+    // bounded mid-segment sag/wobble (both 0 at t=0 and t=1), so chained t=1 lands at the
+    // same height as t=0 and the tour never drifts net up or down.
+    const netDrop = isMain ? -3.2 : 0;
+    const localY = t * netDrop - Math.sin(t * Math.PI) * 1.1 + vbend;
     const point = descent.clone().addScaledVector(across0, localX).addScaledVector(forward0, localZ);
     point.y += localY;
     pathPoints.push(point);

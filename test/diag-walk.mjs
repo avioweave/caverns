@@ -36,13 +36,16 @@ try {
       let sum = 0;
       for (let k = 0; k < data.length; k += 4 * 37) { sum += data[k] + data[k+1] + data[k+2]; }
       const samples = Math.ceil(data.length / (4 * 37));
-      return { pos: c.position.toArray(), avgBrightness: sum / samples / 3 };
+      const walk = window.__walkDebug ? window.__walkDebug() : null;
+      return { pos: c.position.toArray(), avgBrightness: sum / samples / 3, walk };
     });
     results.push({ t: (Date.now() - start) / 1000, ...info });
     console.log(i, JSON.stringify(info));
   }
   const darkest = results.reduce((a, b) => (a.avgBrightness < b.avgBrightness ? a : b));
   console.log('DARKEST', JSON.stringify(darkest));
+  const ys = results.map(r => r.pos[1]);
+  console.log('Y range', Math.min(...ys), 'to', Math.max(...ys), 'first', ys[0], 'last', ys[ys.length - 1]);
   fs.writeFileSync(`${outDir}/results.json`, JSON.stringify(results, null, 2));
 } finally {
   await browser.close();

@@ -469,4 +469,49 @@ fold), not because the fold itself is differently shaped.
     after the revert; the probe scripts themselves were throwaway diagnostics, deleted rather than
     committed since they described a feature that didn't ship.
 
+## 2027-01-02: entryway backface-culling gap, walk-mode sinking fixed, free-look hint
 
+Two confirmed bugs reported against the live demo, found via real screenshots + `test/diag-walk.mjs`:
+
+**1) Missing entryway faces — real root cause, fixed.** The free-walk camera's default start
+(`freePos` (0,1.6,0)) sits INSIDE the entryway building's lobby/gift-shop. The building's exterior
+shell (`entryway.js`'s `walls` mesh) is a single `BoxGeometry` that doubles as the interior's own
+wall surface too — there's no separate inner-wall mesh. `THREE.MeshStandardMaterial` defaults to
+`THREE.FrontSide`, so from inside the box its inner faces (normals pointing outward) are invisible:
+looking toward the back wall, in the gap between the two shadow-box shelving units (`giftshop.js`),
+showed pure render background straight through — a real open-face bug from the inside viewer's
+perspective, confirmed by screenshot, not a shadow or lighting artifact. `test/verify-closed-faces.mjs`'s
+edge-manifold check could never have caught this: the box IS a topologically closed solid, the bug
+is purely about which side of its faces the material shades. Fixed by setting `wallsMat.side =
+THREE.DoubleSide`. New test `test/entryway-faces.test.mjs` proves it two ways: asserts the material
+flag directly, AND casts a real `THREE.Raycaster` ray from inside the lobby toward the back wall
+(raycasting respects `material.side` exactly like rendering does) — confirmed this second check
+fails without the fix (no hit, matching the black-void screenshot) and passes with it.
+
+**2) Walk-mode camera sinks through the floor — real root cause, fixed.** `test/diag-walk.mjs`
+showed the auto-tour camera's Y falling steadily, never recovering. Root cause: `cavern.js`'s main
+passage centerline formula (`localY = -t * 3.2 - sin(t*pi)*1.1 + vbend`) includes a flat per-segment
+descent (`-t * 3.2`), meant only to represent the real ENTRYWAY segment's one-time plunge from the
+surface into the cave. docs/index.html's endless walk-mode tour chains fresh continuation segments
+indefinitely (`ensureSegment()`), each one's origin/heading taken from the previous segment's real
+t=1 endpoint — and every chained segment was reapplying that SAME -3.2m drop, compounding forever.
+Separately, the `vbend` wobble term was only forced to exactly 0 at t=0 (via a `vbend0` phase-
+cancellation trick), leaving t=1 free to land anywhere depending on the per-segment seed's `vFreq` —
+a second, smaller source of the same kind of compounding drift. Fixed both: the net descent
+(`netDrop`) now only applies when `isMain` (segmentIndex 0); `vbend` is now enveloped by `sin(t*pi)`
+so it is exactly 0 at BOTH t=0 and t=1 for every segment, not just t=0. New deterministic test
+`test/walk-height-stability.test.mjs` chains 20 continuation segments (no browser/rendering
+involved — this repo's headless/software-rendered test environment measured well under 1 frame per
+second for this scene, making a live, clock-driven multi-segment walk simulation take tens of
+minutes; the deterministic test exercises the exact same `generateCavern()`/`ensureSegment()`
+chaining contract in well under 2 seconds) and asserts the floor height stays bounded (confirmed
+failing with ~64m of drift over 20 segments on the old code, passing with <1.5m total drift on the
+fix). `test/diag-walk.mjs` itself was extended with a `window.__walkDebug()` hook (walkT/segment
+index) for live QA, and a partial live run (within this same contended/slow sandbox) showed the
+expected bounded, non-runaway behavior for as far as it could practically progress in the time
+available.
+
+**3) Free-look discoverability — minor UI hint added.** The default camera mode ("Walk the tour
+route, automatic") has zero look control, and bug #2 likely made it feel broken enough that users
+didn't think to try Free walk. Added one static line under the camera radio group: "Want to look
+around? Switch to Free walk above."

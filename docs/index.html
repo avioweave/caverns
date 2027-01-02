@@ -32,6 +32,7 @@
   code { color: #ffd37a; }
   .legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
   #freeHint { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; font-size: 12px; pointer-events: none; }
+  .cam-hint { margin: 4px 0 0; font-size: 12px; opacity: .75; }
 </style>
     <link rel="icon" type="image/svg+xml" href="./icon.svg">
     <link rel="icon" type="image/x-icon" href="./favicon.ico">
@@ -65,6 +66,7 @@
     <label><input type="radio" name="cam" value="walk" checked> Walk the tour route (automatic)</label>
     <label><input type="radio" name="cam" value="organ"> Organ chamber close-up</label>
     <label><input type="radio" name="cam" value="free"> Free walk (WASD + mouse-look)</label>
+    <p class="cam-hint">Want to look around? Switch to Free walk above.</p>
   </fieldset>
 
   <fieldset>
@@ -549,6 +551,11 @@ window.__controls = controls;
 window.__scene = scene;
 window.__free = { pos: freePos, setYawPitch: (y, p) => { freeYaw = y; freePitch = p; }, getSpeedMul: () => freeSpeedMul };
 window.THREE = THREE;
+// QA/perf instrumentation only (harmless in production, same convention as the other
+// window.__ handles above) — see test/diag-walk.mjs, which reads this to confirm the
+// walk-mode camera's Y height stays pinned to the walkway across chained segments
+// instead of drifting, without needing to reverse-engineer t/segment from position alone.
+window.__walkDebug = () => ({ walkT, currentSegment, chainedSegments: chain.size });
 
 const clock = new THREE.Clock();
 function animate() {
